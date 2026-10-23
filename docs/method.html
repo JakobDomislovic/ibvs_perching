@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Method · IBVS Perching</title>
+<meta name="description" content="Every part of the controller: virtual camera, lateral IBVS, height from apparent size, fused speed, time-to-contact climb, contact and push, with formulas and code links.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false});"></script>
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">IBVS <span>Perching</span></a>
+  <nav aria-label="Pages"><a href="index.html">Overview</a><a href="method.html" aria-current="page">Method</a><a href="results.html">Results</a><a href="operation.html">Operation</a><a href="parameters.html">Parameters</a><a class="ext" href="https://github.com/JakobDomislovic/ibvs_perching">GitHub ↗</a></nav>
+</div></header>
+<div class="shell has-toc">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <p class="toc-label">Method</p>
+    <ol>
+      <li><a href="#data-path">1. Where the data goes</a>
+        <ol>
+          <li><a href="#detector">1.1 Detector and UDP</a></li>
+          <li><a href="#virtual-camera">1.2 Virtual level camera</a></li>
+          <li><a href="#loop">1.3 One control tick</a></li>
+        </ol></li>
+      <li><a href="#states">2. The state machine</a></li>
+      <li><a href="#sideways">3. Sideways: lateral IBVS</a></li>
+      <li><a href="#height">4. Height from apparent size</a>
+        <ol>
+          <li><a href="#size-filter">4.1 Cleaning the size</a></li>
+          <li><a href="#fused-speed">4.2 Fused vertical speed</a></li>
+          <li><a href="#hold">4.3 Holding the height</a></li>
+        </ol></li>
+      <li><a href="#ttc">5. Time-to-contact climb</a>
+        <ol>
+          <li><a href="#prop-speed">5.1 Constant speed</a></li>
+          <li><a href="#prop-stiffness">5.2 Constant stiffness</a></li>
+          <li><a href="#delay">5.3 Measurement delay</a></li>
+          <li><a href="#image-lost">5.4 When the image goes away</a></li>
+        </ol></li>
+      <li><a href="#contact">6. Feeling the branch</a></li>
+      <li><a href="#push">7. Push and perch</a></li>
+      <li><a href="#safety">8. Safety layers</a></li>
+      <li><a href="#code-map">9. Code map</a></li>
+      <li><a href="#symbols">10. Symbols</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+<header class="masthead">
+  <p class="eyebrow">Method</p>
+  <h1>How the controller works</h1>
+  <p class="lede">Every part of the image-only perching controller, in the order the data flows through it: the formulas, the block diagrams, a plain-language version of each idea, and links to the exact lines of code.</p>
+  <div class="meta">
+    <span><b>code</b> tag tested-outside</span>
+    <span><b>controller</b> scripts/ibvs_controller.py</span>
+    <span><b>rate</b> 30 Hz</span>
+  </div>
+</header>
+
+<h2 id="data-path">1. Where the data goes</h2>
+<p>Three ROS nodes run on the Raspberry Pi, all started by <code>startup/real_world/start_udp.sh</code> through <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/launch/ibvs_udp.launch">launch/ibvs_udp.launch</a>. The detector computer, the flight controller and the pilot connect to them as in <a href="index.html#system">Fig. D1</a>.</p>
+
+<h3 id="detector">1.1 Detector packet and UDP receiver</h3>
+<p>The detector sends one small JSON packet per camera frame: <code>px</code>, <code>py</code> (where the branch point is, in pixels from the top-left corner), <code>size</code> (how thick the branch looks, in pixels) and <code>age</code> (how many seconds ago the frame was taken). The receiver turns each packet into a <code>geometry_msgs/PointStamped</code> on <code>ibvs/target_point</code>: position in <code>point.x</code>/<code>point.y</code>, size in <code>point.z</code> (0 when the packet has no size).</p>
+<p>The time stamp is the important detail. The receiver stamps the message with <em>arrival time minus age</em>, the moment the photo was taken. In the flights the age was about 24 ms (median, 68 ms at the 90th percentile). Every later step that combines the picture with the IMU uses this stamp, so picture and attitude belong to the same instant. An age outside [0, 1) s is treated as a detector clock error and the arrival time is used instead.</p>
+<p>Only packets with a detection are published. If the detector sees nothing, nothing arrives, and after 0.5 s (<code>tag_timeout</code>) the controller switches to TAG_LOST. From the Pi it is therefore impossible to tell "the detector sees nothing" from "packets are lost" (see <a href="operation.html#issues">known issues</a>).</p>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/udp_target_receiver.py#L70">udp_target_receiver.py:70 parse</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/udp_target_receiver.py#L118">udp_target_receiver.py:118 spin (stamp = arrival − age)</a>
+</div>
+
+<h3 id="virtual-camera">1.2 Virtual level camera</h3>
+<p>A multirotor has to tilt to move sideways. The camera is fixed to the frame, so every tilt also turns the camera and the branch slides across the picture before the drone has moved. On this vehicle that is about 16.5 px per degree, and it acts in the wrong direction: the controller tilts to move the branch, the tilt itself moves the branch further, so it tilts more. The virtual camera removes this effect.</p>
+<p>For each detection it takes the attitude at the frame's time stamp (spherical interpolation between IMU samples), removes the yaw, and computes where the branch would appear in a camera that always stays level:</p>
+<div class="eq">$$\mathbf r_V = R_{BC}^{\top}\, R_{\text{tilt}}\, R_{BC}\, K^{-1}\begin{bmatrix}u\\ v\\ 1\end{bmatrix},\qquad u_V = f\,\frac{r_{V,x}}{r_{V,z}} + \frac{W}{2},\qquad v_V = f\,\frac{r_{V,y}}{r_{V,z}} + \frac{H}{2}$$
+<span class="where">$K$: intrinsics at 1280×720 ($f = 945$ px, $c_x = 613$, $c_y = 429$) · $R_{BC}$: camera mounting (optical axis along body $+z$) · $R_{\text{tilt}}$: roll and pitch at the frame time</span></div>
+<p>The transformation is exact, with no small-angle approximation and nothing fitted; for small tilts it reduces to a shift of $f\tan\phi \approx 16.5$ px per degree. The size is passed through unchanged. If no IMU sample covers the frame time, the detection is dropped rather than passed on uncorrected. With <code>COMPENSATE=true</code> the controller flies on this virtual point (<code>ibvs/target_point_virtual</code>). The measured correction is shown in <a href="results.html#fig8">Fig. 8</a>.</p>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>Take a photo while tipping your head to the side: the lamp on the ceiling seems to move, but it did not. The virtual camera straightens every photo before the controller looks at it, using the drone's own sense of balance.</p>
+</aside>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/virtual_camera.py#L136">virtual_camera.py:136 virtual_pixel</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/virtual_camera.py#L211">virtual_camera.py:211 attitude_at (SLERP)</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/virtual_camera.py#L286">virtual_camera.py:286 target_callback</a>
+</div>
+
+<h3 id="loop">1.3 One control tick</h3>
+<p>The controller is a 30 Hz timer. Each tick (<code>control_step</code>) does the same things in the same order:</p>
+<ol>
+  <li><strong>State machine:</strong> is the pilot engaged, is the branch visible, is it aligned? (<code>update_state_machine</code>)</li>
+  <li><strong>Approach:</strong> should the climb start, pause, go blind, push or give up? (<code>update_approach</code> → <code>update_size_approach</code>)</li>
+  <li><strong>Size-growth speed</strong> for the fused speed filter (Section 4.2).</li>
+  <li><strong>Throttle</strong> from the size (<code>compute_raw_height_thrust</code> → <code>compute_size_height_thrust</code>), and a first-order model (0.1 s) of what the motors actually produce, for the contact estimator.</li>
+  <li><strong>Tilt</strong> from the image error (<code>compute_desired_tilt</code>).</li>
+  <li><strong>Send</strong> an attitude target (roll, pitch, held yaw) with the raw throttle to the flight controller (<code>publish_setpoint</code>).</li>
+  <li><strong>Log</strong> the debug topics listed on the <a href="operation.html#topics">Operation</a> page.</li>
+</ol>
+<p>Detections and IMU samples arrive in their own callbacks between ticks and are only stored there. If a tick throws an exception, the loop sends a safe setpoint (level, hover throttle) and tries again on the next tick; a watchdog does the same if no tick has finished for 0.3 s.</p>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L3027">ibvs_controller.py:3027 control_step</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2955">:2955 control_loop</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2979">:2979 watchdog</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2993">:2993 publish_safe_setpoint</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L3069">:3069 publish_setpoint</a>
+</div>
+
+<h2 id="states">2. The state machine</h2>
+<p>There are two layers. The <strong>controller state</strong> (<code>ibvs/state</code>) says what the drone is doing now: aligning, climbing, pushing. The <strong>approach status</strong> (<code>ibvs/approach</code>) remembers where the perch attempt stands across those states: waiting, climbing, paused, failed. When alignment is lost mid-climb, the state goes back to ALIGN while the approach says PAUSED, so the controller resumes the climb instead of starting a new one.</p>
+<figure class="diagram" id="d2">
+<div class="canvas">
+<svg viewBox="0 0 980 330" role="img" aria-label="State machine. WAIT_ARM goes to ALIGN when the pilot selects GUIDED_NOGPS. ALIGN goes to ALIGNED after 1.5 s within the tolerance, and back when alignment is lost. ALIGN and TAG_LOST switch when the detection disappears or comes back. ALIGNED goes to CLIMBING after 2 s. CLIMBING goes to PUSH on contact once the size has at least doubled, to STRIKE when the branch is lost with 3 s or less to go, and to PAUSED when alignment is lost earlier. STRIKE goes to PUSH on contact, or to FAILED if contact does not come in time. PUSH goes to PERCHED after 0.8 s." font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="d2k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <!-- main row -->
+  <rect x="20" y="60" width="120" height="48" rx="24" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.2"/>
+  <text x="80" y="89" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">WAIT_ARM</text>
+  <rect x="200" y="60" width="120" height="48" rx="24" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.2"/>
+  <text x="260" y="89" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">ALIGN</text>
+  <rect x="380" y="60" width="120" height="48" rx="24" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.2"/>
+  <text x="440" y="89" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">ALIGNED</text>
+  <rect x="560" y="60" width="120" height="48" rx="24" fill="#2a78d6" fill-opacity="0.10" stroke="#2a78d6" stroke-width="1.4"/>
+  <text x="620" y="89" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">CLIMBING</text>
+  <rect x="740" y="60" width="100" height="48" rx="24" fill="#2c7a52" fill-opacity="0.10" stroke="#2c7a52" stroke-width="1.4"/>
+  <text x="790" y="89" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">PUSH</text>
+  <rect x="868" y="60" width="102" height="48" rx="24" fill="#2c7a52" fill-opacity="0.22" stroke="#2c7a52" stroke-width="1.6"/>
+  <text x="919" y="89" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">PERCHED</text>
+  <!-- forward arrows with labels above -->
+  <line x1="140" y1="78" x2="198" y2="78" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <text x="170" y="44" text-anchor="middle" font-size="11.5" fill="currentColor">pilot selects</text>
+  <text x="170" y="57" text-anchor="middle" font-size="11.5" fill="currentColor">GUIDED_NOGPS</text>
+  <line x1="320" y1="78" x2="378" y2="78" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <text x="350" y="44" text-anchor="middle" font-size="11.5" fill="currentColor">aligned</text>
+  <text x="350" y="57" text-anchor="middle" font-size="11.5" fill="currentColor">for 1.5 s</text>
+  <line x1="378" y1="94" x2="322" y2="94" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <text x="350" y="126" text-anchor="middle" font-size="11.5" fill="currentColor">lost (&gt;105 px)</text>
+  <line x1="500" y1="84" x2="558" y2="84" stroke="#2a78d6" stroke-width="1.6" marker-end="url(#d2k)"/>
+  <text x="530" y="44" text-anchor="middle" font-size="11.5" fill="currentColor">2 s ALIGNED:</text>
+  <text x="530" y="57" text-anchor="middle" font-size="11.5" fill="currentColor">start countdown</text>
+  <line x1="680" y1="84" x2="738" y2="84" stroke="#2c7a52" stroke-width="1.6" marker-end="url(#d2k)"/>
+  <text x="710" y="44" text-anchor="middle" font-size="11.5" fill="currentColor">contact</text>
+  <text x="710" y="57" text-anchor="middle" font-size="11.5" fill="currentColor">(size ≥ 2×)</text>
+  <line x1="840" y1="84" x2="866" y2="84" stroke="#2c7a52" stroke-width="1.6" marker-end="url(#d2k)"/>
+  <text x="853" y="44" text-anchor="middle" font-size="11.5" fill="currentColor">0.8 s</text>
+  <!-- TAG_LOST -->
+  <rect x="200" y="210" width="120" height="48" rx="24" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="260" y="239" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">TAG_LOST</text>
+  <line x1="240" y1="108" x2="240" y2="208" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <line x1="280" y1="208" x2="280" y2="110" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <text x="232" y="166" text-anchor="end" font-size="11.5" fill="currentColor">nothing seen 0.5 s</text>
+  <text x="288" y="166" font-size="11.5" fill="currentColor">seen again</text>
+  <!-- PAUSED -->
+  <rect x="440" y="210" width="120" height="48" rx="24" fill="#2a78d6" fill-opacity="0.05" stroke="#2a78d6" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="500" y="239" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">PAUSED</text>
+  <line x1="590" y1="108" x2="530" y2="208" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <line x1="555" y1="210" x2="612" y2="110" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <text x="500" y="278" text-anchor="middle" font-size="11.5" fill="currentColor">alignment lost</text>
+  <text x="500" y="292" text-anchor="middle" font-size="11.5" fill="currentColor">(&gt; 3 s left)</text>
+  <!-- STRIKE -->
+  <rect x="680" y="210" width="110" height="48" rx="24" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.2"/>
+  <text x="735" y="239" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">STRIKE</text>
+  <line x1="650" y1="108" x2="712" y2="208" stroke="currentColor" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <text x="735" y="278" text-anchor="middle" font-size="11.5" fill="currentColor">branch lost</text>
+  <text x="735" y="292" text-anchor="middle" font-size="11.5" fill="currentColor">(≤ 3 s left, blind)</text>
+  <line x1="758" y1="208" x2="785" y2="110" stroke="#2c7a52" stroke-width="1.4" marker-end="url(#d2k)"/>
+  <text x="782" y="166" font-size="11.5" fill="currentColor">contact</text>
+  <!-- FAILED -->
+  <rect x="850" y="210" width="110" height="48" rx="24" fill="#a94f1d" fill-opacity="0.10" stroke="#a94f1d" stroke-width="1.3"/>
+  <text x="905" y="239" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">FAILED</text>
+  <line x1="790" y1="234" x2="848" y2="234" stroke="#a94f1d" stroke-width="1.3" marker-end="url(#d2k)"/>
+  <text x="905" y="278" text-anchor="middle" font-size="11.5" fill="currentColor">no contact</text>
+  <text x="905" y="292" text-anchor="middle" font-size="11.5" fill="currentColor">in time</text>
+  <text x="20" y="318" font-size="11.5" fill="currentColor" fill-opacity="0.75">From every state: pilot switches away from GUIDED_NOGPS → WAIT_ARM (pilot flies).</text>
+</svg>
+</div>
+<figcaption><b>Fig. D2.</b> Controller states during a perch. Dashed boxes wait for the image to come back. PAUSED is the approach status while the state is ALIGN. The thresholds shown are the across-branch limits; along the branch the limits are 170 px to enter ALIGNED and 255 px to leave it.</figcaption>
+</figure>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Transition</th><th>Condition</th><th>Code</th></tr></thead>
+  <tbody>
+    <tr><td>WAIT_ARM → ALIGN</td><td>armed, pilot selected GUIDED_NOGPS, FCU confirmed <code>GUID_OPTIONS = 8</code>, a detection present (otherwise TAG_LOST)</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1597">:1597</a></td></tr>
+    <tr><td>ALIGN → ALIGNED</td><td>across-branch error &lt; 70 px and along-branch error &lt; 170 px, continuously for 1.5 s</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2849">:2849</a></td></tr>
+    <tr><td>ALIGNED → ALIGN</td><td>across &gt; 105 px or along &gt; 255 px (1.5× hysteresis)</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1687">:1687</a></td></tr>
+    <tr><td>ALIGNED → CLIMBING</td><td>2 s ALIGNED and the size reference re-captured at ALIGNED</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2078">:2078</a></td></tr>
+    <tr><td>CLIMBING → PAUSED</td><td>alignment or detection lost with more than 3 s of countdown left; countdown frozen, resumes when ALIGNED</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2078">:2078</a></td></tr>
+    <tr><td>CLIMBING → STRIKE</td><td>no accepted size for 0.2 s, or alignment lost, with 3 s or less left</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2078">:2078</a></td></tr>
+    <tr><td>CLIMBING / STRIKE → PUSH</td><td>contact detected; in CLIMBING only once the size is at least 2× the climb-start size</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2648">:2648</a></td></tr>
+    <tr><td>PUSH → PERCHED</td><td>0.3 s force ramp plus 0.5 s hold (<code>perch_on_contact</code>)</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1917">:1917</a></td></tr>
+    <tr><td>→ FAILED</td><td>STRIKE without contact within the time left + 2 s; CLIMBING 2 s past the end of the countdown; contact estimate over 50 N. FAILED is final for the engagement: the vehicle backs down and waits; switch out of and back into GUIDED_NOGPS to try again.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2148">:2148</a></td></tr>
+    <tr><td>any → WAIT_ARM</td><td>the pilot switches away from GUIDED_NOGPS</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1597">:1597</a></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="sideways">3. Sideways: lateral IBVS</h2>
+<p>The sideways controller is image-based visual servoing: the error is measured in the image and turned directly into a command, without computing where the branch is in metres.</p>
+<h4>Error</h4>
+<p>The virtual point's offset from the aim point (the image centre) is divided by half the image width on both axes, so equal angles give equal numbers:</p>
+<div class="eq">$$e_u = \frac{u_V - u_{\text{aim}}}{W/2},\qquad e_v = \frac{v_V - v_{\text{aim}}}{W/2},\qquad W = 1280\ \text{px}$$</div>
+<p>The camera looks up and is mounted so that image $u$ runs <em>across</em> the branch and image $v$ <em>along</em> it. The across error drives roll and the along error drives pitch. The error rate is taken from consecutive detections using their real time difference, smoothed (EMA 0.15) and set to zero across gaps longer than 0.4 s.</p>
+<h4>Command: a bounded tilt</h4>
+<div class="eq">$$\phi_{\text{des}} = \operatorname{sat}_{5^\circ}\!\Big(k_p\,\tilde e_u + k_i\!\int\!\tilde e_u\,dt + k_d\,\dot{\tilde e}_u\Big),\qquad \theta_{\text{des}} = \operatorname{sat}_{5^\circ}\!\Big(k_p\,\tilde e_v + k_i\!\int\!\tilde e_v\,dt + k_d\,\dot{\tilde e}_v\Big)$$
+<span class="where">$k_p = 0.10$, $k_i = 0.011$, $k_d = 0.09$ (rad per half-width) · integral ≤ 0.045 rad · $\tilde e$: error to the ramped setpoint</span></div>
+<p>The output is a tilt <em>angle</em>, held by ArduPilot's own 400 Hz attitude loop. Commanding a bounded angle (instead of a tilt rate) makes the vehicle level out as the error shrinks. The yaw is latched when ALIGN starts and held for the whole approach.</p>
+<h4>Setpoint ramp</h4>
+<p>When ALIGN starts with the branch far off-centre, the PID does not get the full error at once. Its setpoint starts at the detection and slides toward the image centre at 100 px/s (about 0.2 m/s at 2 m); if the branch moves closer to the centre by itself, the setpoint jumps with it. The ramp only limits how fast the error is closed.</p>
+<h4>Across and along the branch</h4>
+<p>A branch is a line. Where the reported point sits <em>along</em> it is arbitrary, and the gripper can grab anywhere, so only the error <em>across</em> the branch matters for a good grip. With <code>align_across_axis: u</code>, ALIGNED is decided on the across error with tight limits (70/105 px) and on the along error only with loose limits (170/255 px) that keep the point in the picture. Both errors are still steered toward zero.</p>
+<h4>Blind phases</h4>
+<p>During STRIKE, PUSH and PERCHED the image is unreliable (the branch fills or leaves the frame). The controller then holds the <em>trim</em>: the mean tilt commanded over the last second of servoing, at which the vehicle stood still. In STRIKE it keeps correcting while detections are less than 0.2 s old.</p>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>If the branch is to the right in the picture, lean a little to the right; the further right, the more you lean, but never more than 5°. When it is in the middle, stand up straight. And do not worry if the branch slides up or down the picture: you can grab a stick anywhere along it.</p>
+</aside>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1388">:1388 target_callback</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2849">:2849 compute_desired_tilt</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2819">:2819 ramp_image_setpoint</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1687">:1687 align_errors_px</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2130">:2130 current_trim</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L375">:375 Pid</a>
+</div>
+
+<h2 id="height">4. Height from apparent size</h2>
+<p>Indoors, ArduPilot's height estimate is unusable (indoor GPS corrupts it), so the controller sends raw motor throttle (<code>GUID_OPTIONS = 8</code>) and closes the height loop itself. Its only height-like measurement is the branch's apparent thickness.</p>
+<figure class="diagram" id="d3">
+<div class="canvas">
+<svg viewBox="0 0 940 300" role="img" aria-label="Geometry. A branch of thickness D at distance d above the camera appears with thickness s equal to f times D divided by d in the image. Four image snapshots during the climb show the branch twice as thick each time the remaining time to contact halves: at 0 s with 8 s left, at 4 s with 4 s left, at 6 s with 2 s left, and at 7 s with 1 s left." font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="d5k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <!-- geometry -->
+  <circle cx="150" cy="58" r="15" fill="#2c7a52" fill-opacity="0.35" stroke="#2c7a52" stroke-width="1.4"/>
+  <text x="175" y="47" font-size="12" fill="currentColor">branch, thickness D</text>
+  <text x="175" y="63" font-size="11" fill="currentColor" fill-opacity="0.7">(fitted: 16 mm)</text>
+  <line x1="150" y1="248" x2="133" y2="70" stroke="currentColor" stroke-opacity="0.45" stroke-width="1"/>
+  <line x1="150" y1="248" x2="167" y2="70" stroke="currentColor" stroke-opacity="0.45" stroke-width="1"/>
+  <path d="M132,252 L168,252 L160,270 L140,270 Z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.2"/>
+  <text x="150" y="290" text-anchor="middle" font-size="12" fill="currentColor">camera (looks up)</text>
+  <line x1="70" y1="154" x2="70" y2="64" stroke="currentColor" stroke-width="1.2" marker-end="url(#d5k)"/>
+  <line x1="70" y1="168" x2="70" y2="244" stroke="currentColor" stroke-width="1.2" marker-end="url(#d5k)"/>
+  <text x="60" y="160" text-anchor="end" font-size="13" font-style="italic" fill="currentColor">d</text>
+  <!-- image -->
+  <rect x="260" y="110" width="140" height="110" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.2"/>
+  <rect x="324" y="110" width="12" height="110" fill="#2c7a52" fill-opacity="0.45"/>
+  <line x1="324" y1="228" x2="324" y2="240" stroke="currentColor" stroke-width="1"/>
+  <line x1="336" y1="228" x2="336" y2="240" stroke="currentColor" stroke-width="1"/>
+  <line x1="324" y1="234" x2="336" y2="234" stroke="currentColor" stroke-width="1"/>
+  <text x="330" y="252" text-anchor="middle" font-size="13" font-style="italic" fill="currentColor">s</text>
+  <text x="330" y="100" text-anchor="middle" font-size="12" fill="currentColor">image (f = 945 px)</text>
+  <text x="330" y="280" text-anchor="middle" font-size="14" fill="currentColor"><tspan font-style="italic">s</tspan> = <tspan font-style="italic">f D</tspan> / <tspan font-style="italic">d</tspan></text>
+  <!-- snapshots -->
+  <line x1="450" y1="30" x2="450" y2="270" stroke="currentColor" stroke-opacity="0.15"/>
+  <g>
+    <rect x="480" y="60" width="90" height="110" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.6"/>
+    <rect x="522" y="60" width="6" height="110" fill="#2a78d6" fill-opacity="0.55"/>
+    <text x="525" y="192" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor">t = 0 s</text>
+    <text x="525" y="209" text-anchor="middle" font-size="11.5" fill="currentColor">8 s left</text>
+    <text x="525" y="226" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.7">size × 1</text>
+  </g>
+  <g>
+    <rect x="590" y="60" width="90" height="110" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.6"/>
+    <rect x="629" y="60" width="12" height="110" fill="#2a78d6" fill-opacity="0.55"/>
+    <text x="635" y="192" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor">t = 4 s</text>
+    <text x="635" y="209" text-anchor="middle" font-size="11.5" fill="currentColor">4 s left</text>
+    <text x="635" y="226" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.7">size × 2</text>
+  </g>
+  <g>
+    <rect x="700" y="60" width="90" height="110" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.6"/>
+    <rect x="733" y="60" width="24" height="110" fill="#2a78d6" fill-opacity="0.55"/>
+    <text x="745" y="192" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor">t = 6 s</text>
+    <text x="745" y="209" text-anchor="middle" font-size="11.5" fill="currentColor">2 s left</text>
+    <text x="745" y="226" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.7">size × 4</text>
+  </g>
+  <g>
+    <rect x="810" y="60" width="90" height="110" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.6"/>
+    <rect x="831" y="60" width="48" height="110" fill="#2a78d6" fill-opacity="0.55"/>
+    <text x="855" y="192" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor">t = 7 s</text>
+    <text x="855" y="209" text-anchor="middle" font-size="11.5" fill="currentColor">1 s left</text>
+    <text x="855" y="226" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.7">size × 8</text>
+  </g>
+  <text x="690" y="40" text-anchor="middle" font-size="12" fill="currentColor">what the camera sees during the 8 s countdown</text>
+  <text x="690" y="262" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.75">half the time left → twice as thick → constant speed</text>
+</svg>
+</div>
+<figcaption><b>Fig. D3.</b> Pinhole geometry and the climb schedule. The apparent thickness $s$ is inversely proportional to the distance $d$. During the climb the size is commanded so that the remaining time to contact falls by one second per second; in the image the branch doubles in thickness each time the remaining time halves.</figcaption>
+</figure>
+<p>For a camera with focal length $f$ (pixels) and a branch of real thickness $D$ at distance $d$:</p>
+<div class="eq">$$s = \frac{fD}{d}\quad\Rightarrow\quad y \equiv \ln s = \ln(fD) - \ln d\quad\Rightarrow\quad y_{\text{ref}} - y = \ln\frac{d}{d_{\text{ref}}} \approx \frac{d - d_{\text{ref}}}{d}$$
+<span class="where">holding $y$ holds $d$, without knowing $D$ or $d$</span></div>
+<p>The controller therefore works in $y = \ln s$. A difference of 0.05 in $y$ means "5 % too far", 7.5 cm at 1.5 m, whatever the branch's real thickness. The flight data confirm the model: $\ln s$ against $\ln d$ has slope −1.003 to −1.020 (<a href="results.html#fig4">Fig. 4</a>).</p>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>The drone needs no ruler. It remembers "the branch looked this thick". If it now looks thinner, the drone is too low and climbs a little; thicker, it sinks a little. Because it compares the branch only with itself, a thin or thick branch makes no difference.</p>
+</aside>
+<figure class="diagram" id="d4">
+<div class="canvas">
+<svg viewBox="0 0 980 330" role="img" aria-label="Height loop. The detector size is corrected for viewing angle across the branch, passed through a median of three, a jump gate of plus or minus 15 percent where growth passes while climbing, and an exponential filter, and its logarithm y is compared with the setpoint y_ref. During the climb the error is scaled by s0 over s. A PID turns it into a throttle change, and a damping term proportional to the expected speed minus the fused speed estimate is added. The throttle is 0.151 plus the change, limited to plus or minus 0.04." font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="d3k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <text x="20" y="22" font-size="12" font-weight="600" fill="currentColor" fill-opacity="0.7">MEASUREMENT (detection thread)</text>
+  <rect x="20" y="40" width="96" height="56" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="68" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">size s</text>
+  <text x="68" y="82" text-anchor="middle" font-size="11" fill="currentColor">px, 30 Hz</text>
+  <line x1="116" y1="68" x2="142" y2="68" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <rect x="144" y="40" width="150" height="56" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="219" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">slant correction</text>
+  <text x="219" y="82" text-anchor="middle" font-size="11" fill="currentColor">÷ √(1 + (u/f)²)</text>
+  <line x1="294" y1="68" x2="320" y2="68" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <rect x="322" y="40" width="110" height="56" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="377" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">median of 3</text>
+  <text x="377" y="82" text-anchor="middle" font-size="11" fill="currentColor">kills 1-frame spikes</text>
+  <line x1="432" y1="68" x2="458" y2="68" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <rect x="460" y="40" width="168" height="56" rx="5" fill="#2a78d6" fill-opacity="0.08" stroke="#2a78d6" stroke-opacity="0.8"/>
+  <text x="544" y="62" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">jump gate ±15 %</text>
+  <text x="544" y="80" text-anchor="middle" font-size="11" fill="currentColor">growth passes while climbing</text>
+  <line x1="628" y1="68" x2="654" y2="68" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <rect x="656" y="40" width="108" height="56" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="710" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">EMA 0.4</text>
+  <text x="710" y="82" text-anchor="middle" font-size="11" fill="currentColor">per sample</text>
+  <line x1="764" y1="68" x2="790" y2="68" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <rect x="792" y="40" width="168" height="56" rx="5" fill="currentColor" fill-opacity="0.07" stroke="currentColor" stroke-opacity="0.7"/>
+  <text x="876" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">y = ln s</text>
+  <text x="876" y="82" text-anchor="middle" font-size="11" fill="currentColor">+ rate ẏ (0.5 s fit)</text>
+  <!-- y down to summing junction -->
+  <polyline points="876,96 876,140 250,140 250,192" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <text x="258" y="184" font-size="13" fill="currentColor">−</text>
+  <text x="20" y="168" font-size="12" font-weight="600" fill="currentColor" fill-opacity="0.7">CONTROL (30 Hz tick)</text>
+  <rect x="20" y="180" width="170" height="64" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="105" y="204" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">setpoint y_ref</text>
+  <text x="105" y="221" text-anchor="middle" font-size="11" fill="currentColor">hold: captured at ALIGNED</text>
+  <text x="105" y="236" text-anchor="middle" font-size="11" fill="currentColor">climb: countdown (§6)</text>
+  <line x1="190" y1="212" x2="232" y2="212" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <text x="218" y="204" font-size="13" fill="currentColor">+</text>
+  <circle cx="250" cy="212" r="17" fill="none" stroke="currentColor" stroke-width="1.3"/>
+  <text x="250" y="217" text-anchor="middle" font-size="14" fill="currentColor">Σ</text>
+  <line x1="267" y1="212" x2="300" y2="212" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <text x="283" y="200" text-anchor="middle" font-size="11.5" font-style="italic" fill="currentColor">e</text>
+  <rect x="302" y="184" width="130" height="56" rx="5" fill="#2a78d6" fill-opacity="0.08" stroke="#2a78d6" stroke-opacity="0.8"/>
+  <text x="367" y="208" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">× s₀ / s</text>
+  <text x="367" y="226" text-anchor="middle" font-size="11" fill="currentColor">climb only: metres</text>
+  <line x1="432" y1="212" x2="466" y2="212" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <rect x="468" y="184" width="150" height="56" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="543" y="208" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">P + I</text>
+  <text x="543" y="226" text-anchor="middle" font-size="11" fill="currentColor">kp 0.05 · ki 0.015</text>
+  <line x1="618" y1="212" x2="662" y2="212" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <text x="648" y="204" font-size="13" fill="currentColor">+</text>
+  <circle cx="680" cy="212" r="17" fill="none" stroke="currentColor" stroke-width="1.3"/>
+  <text x="680" y="217" text-anchor="middle" font-size="14" fill="currentColor">Σ</text>
+  <line x1="697" y1="212" x2="738" y2="212" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+  <rect x="740" y="184" width="220" height="56" rx="5" fill="currentColor" fill-opacity="0.07" stroke="currentColor" stroke-opacity="0.75"/>
+  <text x="850" y="208" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">throttle u = 0.151 + Δ</text>
+  <text x="850" y="226" text-anchor="middle" font-size="11" fill="currentColor">|Δ| ≤ 0.04 · to the FCU</text>
+  <rect x="560" y="268" width="240" height="50" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="680" y="289" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">damping k_d (v_exp − v̂)</text>
+  <text x="680" y="307" text-anchor="middle" font-size="11" fill="currentColor">k_d 0.04 · v̂ from Fig. D5</text>
+  <line x1="680" y1="268" x2="680" y2="231" stroke="currentColor" stroke-width="1.2" marker-end="url(#d3k)"/>
+</svg>
+</div>
+<figcaption><b>Fig. D4.</b> The height loop. Top: each detection is cleaned before it is used (detection thread). Bottom: every control tick compares $\ln s$ with its setpoint and turns the difference into throttle. Blue blocks are the two rules specific to the climb. The expected speed $v_{\text{exp}}$ is zero while holding and $d_{\text{nom}}/\tau_0$ while climbing.</figcaption>
+</figure>
+
+<h3 id="size-filter">4.1 Cleaning the size</h3>
+<p>The raw size is noisy (±0.5 px at 7 px is ±7 %) and sometimes wrong (another object, another piece of the branch). Every detection goes through these steps:</p>
+<ol>
+  <li><strong>Slant correction.</strong> A branch seen off-centre across its length is seen at an angle and looks thinner:
+    <div class="eq">$$s_c = \frac{s}{\sqrt{1 + (\Delta u/f)^2}},\qquad \Delta u = u - \frac{W}{2}$$<span class="where">400 px off-centre: 8.6 %</span></div></li>
+  <li><strong>Median of the last 3</strong> removes single-frame spikes.</li>
+  <li><strong>Jump gate.</strong> A change of more than 0.15 in $\ln s$ (≈15 %) from the filtered value is rejected. While hovering, a jump usually means the detector moved to another piece of the branch; if detections keep coming at the new level for 0.5 s, it is accepted as a <em>level jump</em> (at most 1.5×) and the setpoint is shifted by the same amount so the height does not change. While climbing, growth is real and always passes; only shrinking sizes are judged.</li>
+  <li><strong>EMA</strong>: $\hat y \leftarrow \hat y + 0.4\,(y - \hat y)$ per sample.</li>
+  <li><strong>Rate</strong> from a least-squares line over the last 0.5 s, on frame time stamps (at least 4 samples):
+    <div class="eq">$$\dot y = \frac{\sum_i (t_i - \bar t)(y_i - \bar y)}{\sum_i (t_i - \bar t)^2}$$</div></li>
+</ol>
+<p>Two plausibility checks sit on top. After a detection gap, a size more than 2× away from the recent typical size is refused (another object). Outside the climb, if the speed implied by the size growth disagrees with the IMU speed by more than 0.3 m/s for 0.4 s, the size is not trusted until they agree again; this check is off during the climb, where both legitimately disagree for a while (<a href="results.html#fig10">Fig. 10</a>). See <a href="operation.html#issues">known issues</a> for how this check behaves in practice.</p>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2335">:2335 update_size_height</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2393">:2393 size_height_measurement</a>
+</div>
+
+<h3 id="fused-speed">4.2 Fused vertical speed</h3>
+<p>The height loop needs damping, and damping needs a vertical speed. The IMU feels accelerations immediately, but its integral drifts within seconds because of a small bias. The size growth gives a speed without drift, but it is noisy, lags by a few hundred milliseconds and its scale depends on the distance. A complementary filter combines them:</p>
+<figure class="diagram" id="d5">
+<div class="canvas">
+<svg viewBox="0 0 920 352" role="img" aria-label="Complementary filter. The IMU vertical acceleration minus gravity minus the bias estimate is summed with the innovation divided by tau and integrated to give the speed estimate v-hat. The innovation is the size-growth speed minus v-hat. The innovation also drives the bias estimate through gain k2 and an integrator, which is subtracted from the IMU acceleration." font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="d4k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <rect x="20" y="40" width="210" height="60" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="125" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">IMU: a_z − g − b̂</text>
+  <text x="125" y="83" text-anchor="middle" font-size="11" fill="currentColor">fast, but drifts</text>
+  <line x1="230" y1="70" x2="272" y2="70" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <text x="258" y="62" font-size="13" fill="currentColor">+</text>
+  <circle cx="290" cy="70" r="17" fill="none" stroke="currentColor" stroke-width="1.3"/>
+  <text x="290" y="75" text-anchor="middle" font-size="14" fill="currentColor">Σ</text>
+  <line x1="307" y1="70" x2="338" y2="70" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <rect x="340" y="48" width="70" height="44" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="375" y="75" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">∫ dt</text>
+  <line x1="410" y1="70" x2="878" y2="70" stroke="#2a78d6" stroke-width="1.8" marker-end="url(#d4k)"/>
+  <text x="700" y="60" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">v̂  → height-loop damping</text>
+  <!-- innovation -->
+  <line x1="560" y1="70" x2="560" y2="162" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <text x="568" y="150" font-size="13" fill="currentColor">−</text>
+  <circle cx="560" cy="180" r="17" fill="none" stroke="currentColor" stroke-width="1.3"/>
+  <text x="560" y="185" text-anchor="middle" font-size="14" fill="currentColor">Σ</text>
+  <rect x="460" y="248" width="200" height="56" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="560" y="271" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">size growth v_vis = ẏ · d̂</text>
+  <text x="560" y="290" text-anchor="middle" font-size="11" fill="currentColor">slow, but no drift</text>
+  <line x1="560" y1="248" x2="560" y2="199" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <text x="568" y="228" font-size="13" fill="currentColor">+</text>
+  <!-- to 1/tau and up into sigma1 -->
+  <line x1="543" y1="180" x2="452" y2="180" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <text x="498" y="172" text-anchor="middle" font-size="12" font-style="italic" fill="currentColor">ε</text>
+  <rect x="340" y="158" width="110" height="44" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="395" y="185" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">1 / τ</text>
+  <polyline points="340,180 290,180 290,89" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <text x="298" y="140" font-size="13" fill="currentColor">+</text>
+  <text x="395" y="220" text-anchor="middle" font-size="11" fill="currentColor">τ = 1.5 s</text>
+  <!-- bias path -->
+  <line x1="577" y1="180" x2="660" y2="180" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <rect x="662" y="158" width="150" height="44" rx="5" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55"/>
+  <text x="737" y="185" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">− k₂ ∫ ε dt = b̂</text>
+  <polyline points="812,180 860,180 860,325 125,325 125,102" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#d4k)"/>
+  <text x="490" y="344" text-anchor="middle" font-size="11.5" fill="currentColor">bias b̂ (k₂ = 0.11 s⁻² engaged, 1.0 s⁻² while the pilot flies)</text>
+</svg>
+</div>
+<figcaption><b>Fig. D5.</b> Fused vertical speed. The IMU is integrated; the innovation $\varepsilon$ (size-growth speed minus estimate) pulls the speed toward the drift-free value with time constant $\tau_f$ and corrects the accelerometer bias with gain $k_2$.</figcaption>
+</figure>
+<div class="eq">$$\varepsilon = v_{\text{vis}} - \hat v,\qquad \dot{\hat v} = a_z - g - \hat b + \frac{\varepsilon}{\tau_f},\qquad \dot{\hat b} = -k_2\,\varepsilon$$
+<span class="where">$\tau_f = 1.5$ s · $k_2 = 0.11\ \text{s}^{-2}$ while engaged, $1.0\ \text{s}^{-2}$ while the pilot flies · $a_z$: vertical specific force from the accelerometer, rotated to the world frame</span></div>
+<div class="eq">$$v_{\text{vis}} = \dot y\,\hat d,\qquad \hat d = \begin{cases} d_{\text{nom}}\, s_0/s & \text{while climbing}\\ d_{\text{nom}} & \text{otherwise}\end{cases},\qquad d_{\text{nom}} = 1.6\ \text{m}$$</div>
+<aside class="math">
+  <p class="k">Why it is complementary</p>
+  <p>In the Laplace domain the filter is</p>
+  <div class="eq">$$\hat V(s) = \underbrace{\frac{s^2}{s^2 + s/\tau_f + k_2}}_{\text{high-pass}}\;\frac{A(s)}{s} \;+\; \underbrace{\frac{s/\tau_f + k_2}{s^2 + s/\tau_f + k_2}}_{\text{low-pass}}\;V_{\text{vis}}(s)$$</div>
+  <p>The two weights add up to one: fast changes come from the integrated IMU, slow ones from the size growth, and a constant accelerometer bias is removed completely (the $s^2$ in the numerator). With $k_2 = 0.25/\tau_f^2 = 0.11\ \text{s}^{-2}$ the filter is critically damped ($\zeta = 1$, $\omega_n = 0.33$ rad/s).</p>
+</aside>
+<p>$d_{\text{nom}}$ is only a scale: if the real distance differs, the fused speed is in "metres at 1.6 m" rather than true metres, and the climb plan uses the same scale, so the two cancel. Before engaging, while the pilot flies, the bias gain is fast, so the bias is already right at the hand-over. When the size drops out briefly while engaged, the filter integrates the IMU with a slow leak (20 s) for up to 10 s.</p>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>The IMU is like feeling a lift start: you notice it at once, but after a while you cannot tell how fast you are going. The picture is like watching the floor numbers: always right, but a bit late. The filter listens to the IMU for quick changes and to the picture for the long run, and slowly learns how much the IMU fibs.</p>
+</aside>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2260">:2260 update_imu_vz</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2325">:2325 gap_leak_tau</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L3027">:3027 control_step (v_vis)</a>
+</div>
+
+<h3 id="hold">4.3 Holding the height</h3>
+<p>From engagement until the climb starts, the throttle is</p>
+<div class="eq">$$u = u_0 + k_p\,\rho\,e + k_i\!\int\!\rho\,e\,dt + k_d\,\big(v_{\text{exp}} - \hat v\big),\qquad e = y_{\text{ref}} - y,\qquad |u - u_0| \le 0.04$$
+<span class="where">$u_0 = 0.151$ · $k_p = 0.05$, $k_i = 0.015$ (per unit of $\ln s$) · $k_d = 0.04$ per m/s, $\hat v$ clamped to ±0.4 m/s · $\rho = 1$ and $v_{\text{exp}} = 0$ while holding</span></div>
+<ul>
+  <li><strong>Reference capture.</strong> $y_{\text{ref}}$ is taken from the current size only while the vehicle is nearly still ($|\hat v| \le 0.15$ m/s). It is provisional during ALIGN, because off-centre the detector measures another piece of the branch, and it is captured again, as the final reference, when ALIGNED is reached.</li>
+  <li><strong>Hover trim.</strong> The integral learns the real hover throttle (battery sag, ground effect). Its value is also the hover-throttle estimate $u_h$ used by the push and the contact estimator.</li>
+  <li><strong>No size.</strong> With a short gap the vehicle holds the height it had when the size disappeared, using the integrated IMU speed (at most ±0.5 m, for at most 10 s); without any reference it only damps the IMU speed (hover throttle + trim).</li>
+</ul>
+<p>In a dedicated 22.6 s hold the height stayed within −9/+8 cm with a standard deviation of 3.6 cm (<a href="results.html#fig7">Fig. 7</a>).</p>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2412">:2412 compute_size_height_thrust</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2602">:2602 size_damping_only</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2244">:2244 hover_throttle_est</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1767">:1767 compute_raw_height_thrust</a>
+</div>
+
+<h2 id="ttc">5. Time-to-contact climb</h2>
+<p>To climb to the branch, the controller does not need the distance, only the <em>time to contact</em>. For an object approached at speed $v = -\dot d$:</p>
+<div class="eq">$$\tau = \frac{d}{-\dot d} = \frac{s}{\dot s} = \frac{1}{\dot y}$$
+<span class="where">the time to contact can be read from how fast the branch grows in the image</span></div>
+<p>The climb commands the size so that the time to contact counts down by one second per second, starting from $\tau_0 = 8$ s:</p>
+<div class="eq">$$y_{\text{ref}}(t) = y_0 - \ln\!\Big(1 - \frac{t_{\text{eff}}}{\tau_0}\Big),\qquad t_{\text{eff}} = \begin{cases} t^2/(2t_b) & t < t_b\\ t - t_b/2 & t \ge t_b\end{cases},\qquad t_{\text{eff}} \le \tau_0 - 0.2\ \text{s}$$
+<span class="where">$y_0$: $\ln s$ at the climb start · $t_b = 1$ s smooth start · while climbing, $\rho = s_0/s$ and $v_{\text{exp}} = d_{\text{nom}}/\tau_0$ in the height law of Section 4.3</span></div>
+
+<h3 id="prop-speed">5.1 Constant speed, contact after τ₀</h3>
+<aside class="math">
+  <p class="k">Proposition 1</p>
+  <p>If the size follows the schedule, $y = y_{\text{ref}}$, then $d = fD\,e^{-y}$ gives</p>
+  <div class="eq">$$d(t) = d_0\Big(1 - \frac{t_{\text{eff}}}{\tau_0}\Big),\qquad \dot d = -\frac{d_0}{\tau_0}\ \ (t \ge t_b),\qquad \tau(t) = \tau_0 - t_{\text{eff}}$$</div>
+  <p>The approach speed is constant, $d_0/\tau_0$, and the remaining time to contact falls by one second per second, whatever the start distance $d_0$, which the controller never knows. From 2 m that is 0.25 m/s. The gripper sits above the camera, so it touches when $d$ reaches the camera-to-contact offset $d_c$ (0.07–0.14 m), at $t = \tau_0(1 - d_c/d_0) + t_b/2$.</p>
+</aside>
+
+<h3 id="prop-stiffness">5.2 Constant stiffness in metres</h3>
+<aside class="math">
+  <p class="k">Proposition 2</p>
+  <p>A $\ln s$ error corresponds to fewer centimetres the closer the branch is, so a fixed gain would get 2–3× stiffer near the branch and oscillate. Scaling the error by $\rho = s_0/s = d/d_0$ gives</p>
+  <div class="eq">$$\rho\,(y_{\text{ref}} - y) \approx \frac{d}{d_0}\cdot\frac{d - d_{\text{ref}}}{d} = \frac{d - d_{\text{ref}}}{d_0}$$</div>
+  <p>an error in metres divided by a constant: the loop has the same stiffness at every distance.</p>
+</aside>
+
+<h3 id="delay">5.3 Measurement delay</h3>
+<aside class="math">
+  <p class="k">Delay lemma</p>
+  <p>If the measured size lags the true one by $\delta$ (detector age, median, EMA) and the loop tracks the schedule on the measurement, $y(t - \delta) = y_{\text{ref}}(t)$, then</p>
+  <div class="eq">$$d(t) = d_{\text{ref}}(t + \delta)$$</div>
+  <p>The vehicle runs $\delta$ ahead of the schedule and arrives early. Observed contact times of 7.4–7.7 s for $\tau_0 = 8$ s fit this (<a href="results.html#fig2">Fig. 2</a>).</p>
+</aside>
+<p>Two further rules keep the climb well-behaved. <strong>Growth is believed</strong>: during the climb the jump gate passes any growth (Section 4.1); before this rule, a 20 % catch-up step was taken for a level jump, shifted the setpoint by +36 % and made the drone climb at 0.59 m/s (<a href="results.html#fig9">Fig. 9c</a>). <strong>No consistency check while climbing</strong>: the IMU offset shifts by about 0.1 m/s² from hover to climb, which once made the check distrust a correct size and start a blind strike 0.8 m below the branch (<a href="results.html#fig9">Fig. 9a</a>).</p>
+
+<h3 id="image-lost">5.4 When the image goes away</h3>
+<ul>
+  <li><strong>Short size gap</strong> (shorter than the 0.5 s detection timeout): the countdown keeps running; the vehicle keeps the climb throttle and its speed, corrected with the IMU speed change.</li>
+  <li><strong>Branch lost with more than 3 s to go:</strong> PAUSED. The countdown freezes, the vehicle holds the last setpoint, and the climb resumes when ALIGNED again.</li>
+  <li><strong>Branch lost with 3 s or less to go</strong> (no accepted size for 0.2 s, or alignment lost): blind STRIKE. Very close to the branch the detector often loses it because it fills the frame. The vehicle keeps the smoothed climb throttle, holds its speed with the IMU and holds the tilt trim. Without contact within the time left plus 2 s, the approach FAILS.</li>
+  <li><strong>FAILED:</strong> the size setpoint walks back to the climb-start size at 0.1 per second (in $\ln s$), starting from the size actually measured. No new climb starts until the pilot re-engages.</li>
+</ul>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>The drone plays "touch the branch in 8 seconds". It does not know how far away the branch is, but it knows how fat the branch should look at each second: twice as fat when 4 seconds are left, four times when 2 seconds are left. Too thin, hurry a little; too fat, slow down. Following that schedule makes it fly at an even speed and arrive on time.</p>
+</aside>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2569">:2569 advance_countdown</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2539">:2539 countdown in the height loop</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2560">:2560 × s₀/s scaling</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2361">:2361 growth believed</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2078">:2078 update_size_approach</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2583">:2583 size_blind_thrust</a>
+</div>
+
+<h2 id="contact">6. Feeling the branch</h2>
+<p>There is no force sensor. The controller knows the throttle it sends and the hover throttle that holds the 1.0 kg vehicle up. If the motors produce more lift than the measured acceleration explains, something is pushing down on the vehicle:</p>
+<div class="eq">$$\hat F = m\Big(g\,\frac{u_a}{u_h} - f_z\Big) - F_b,\qquad \tau_m\,\dot u_a = u - u_a$$
+<span class="where">$u_a$: throttle through the motor lag $\tau_m = 0.1$ s · $u_h$: hover throttle ($u_0$ + learned trim) · $f_z$: upward specific force from the accelerometer ($= g$ in hover) · $F_b$: baseline</span></div>
+<p>The baseline $F_b$ absorbs model errors (IMU scale, trim error). It is learned while hovering and early in the climb and frozen once contact is plausible, so a slowly building push cannot be learned away. Contact is declared on an <strong>impact</strong> (a single IMU sample above 1.2 N) or a <strong>press</strong> (0.2 s mean above 0.6 N). In free flight the estimate stays within about ±0.4 N.</p>
+<p>Contact is only believed in STRIKE, or once the size has at least doubled since the climb start ($s \ge 2s_0$, the distance has halved). Leaving ground effect costs lift, which once read as 0.7 N of "pressing" 1.9 m below the branch (<a href="results.html#fig9">Fig. 9d</a>). Real contacts happen at 7–15× the start size.</p>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>Push a shopping trolley with the same strength all the time. If it suddenly slows down, you have bumped into something. The drone pushes the air with a known strength; if it speeds up less than it should, the branch is pushing back.</p>
+</aside>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2643">:2643 contact_force_raw</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2648">:2648 update_contact</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2715">:2715 contact_plausible</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1519">:1519 imu_callback (per-sample impact)</a>
+</div>
+
+<h2 id="push">7. Push and perch</h2>
+<p>The gripper is passive: it closes when pressed onto the branch hard enough (1.5 N). After contact the controller stops height control and sets the throttle from the force it wants to apply:</p>
+<div class="eq">$$F = mg\Big(\frac{u}{u_h} - 1\Big)\quad\Rightarrow\quad u = u_h\Big(1 + \frac{F_{\text{ref}}}{mg}\Big),\qquad F_{\text{ref}}(t) = \min\!\Big(1.8\ \text{N}\cdot\min\big(1, \tfrac{t}{0.3\,\text{s}}\big),\ 25\ \text{N}\Big)$$
+<span class="where">1.8 N = 1.2 × the 1.5 N activation force · never above half the 50 N structural limit</span></div>
+<p>With <code>perch_on_contact</code>, the hit counts as confirmation: after the 0.3 s ramp and a 0.5 s hold the state becomes PERCHED and the throttle drops to $u_h + 0.01$, a light press, until the pilot takes over. The tilt holds the trim. The flexible test branch moves the vehicle by up to ±10 cm after contact, which is why the force estimate oscillates in <a href="results.html#fig5">Fig. 5</a>. A gyro-based snap monitor logs a possible gripper snap but never acts.</p>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>After the bump the drone stops thinking about height and presses upward with about the weight of a large apple (1.8 N), so the clip clicks shut around the branch. Then it leans on the branch lightly until the pilot says "done".</p>
+</aside>
+<div class="codelinks">
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1832">:1832 PUSH / PERCHED throttle</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2623">:2623 push_force_ref</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1917">:1917 update_approach</a>
+  <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2726">:2726 monitor_gripper</a>
+</div>
+
+<h2 id="safety">8. Safety layers</h2>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Layer</th><th>What it does</th><th>Code</th></tr></thead>
+  <tbody>
+    <tr><td>Pilot owns the mode</td><td>The controller acts only in GUIDED_NOGPS, which only the pilot selects. Switching away hands control back at once, from any state. The controller never changes the mode.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1597">:1597</a></td></tr>
+    <tr><td>Throttle-meaning interlock</td><td>In GUIDED_NOGPS the thrust field is a climb rate unless <code>GUID_OPTIONS = 8</code>. The controller reads the parameter back and refuses to engage until it is confirmed, so a raw throttle is never read as a climb rate.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1277">:1277</a></td></tr>
+    <tr><td>Bounded commands</td><td>Tilt ≤ 5°; throttle within 0.151 ± 0.04 except in PUSH, which is bounded by the force; push force ≤ 25 N.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2849">:2849</a></td></tr>
+    <tr><td>Structural limit</td><td>A contact estimate over 50 N in any contact state ends the push and fails the approach.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1917">:1917</a></td></tr>
+    <tr><td>Exceptions and stalls</td><td>A failed tick sends level attitude with hover throttle; a watchdog does the same if no tick finishes for 0.3 s.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2955">:2955</a></td></tr>
+    <tr><td>Timeouts</td><td>No contact 2 s after the countdown ends, or within the time left + 2 s of a blind STRIKE: FAILED, size setpoint walks back down.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2078">:2078</a></td></tr>
+    <tr><td>OptiTrack nets (off)</td><td>A hold fence, a 2.5 m ceiling and a push slip check exist for the lab but are disabled (<code>size_fence_m: 0</code>, <code>USE_OPTITRACK=false</code>). No flight on these pages used external positioning in the loop.</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2630">:2630</a></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="code-map">9. Code map</h2>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Part</th><th>Code</th></tr></thead>
+  <tbody>
+    <tr><td>Start-up and settings</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/startup/real_world/start_udp.sh">start_udp.sh</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/startup/real_world/custom_config/ibvs_params_rw.yaml">ibvs_params_rw.yaml</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/startup/real_world/session_udp.yml">session_udp.yml</a></td></tr>
+    <tr><td>Node wiring</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/launch/ibvs_udp.launch">launch/ibvs_udp.launch</a></td></tr>
+    <tr><td>UDP receiver</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/udp_target_receiver.py#L118">udp_target_receiver.py:118</a></td></tr>
+    <tr><td>Virtual camera</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/virtual_camera.py#L136">virtual_camera.py:136</a></td></tr>
+    <tr><td>Main loop</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L3027">ibvs_controller.py:3027 control_step</a></td></tr>
+    <tr><td>States and approach</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1597">:1597 update_state_machine</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1917">:1917 update_approach</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2078">:2078 update_size_approach</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2148">:2148 fail_approach</a></td></tr>
+    <tr><td>Sideways control</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1388">:1388 target_callback</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2849">:2849 compute_desired_tilt</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L3069">:3069 publish_setpoint</a></td></tr>
+    <tr><td>Size measurement</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2335">:2335 update_size_height</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2393">:2393 size_height_measurement</a></td></tr>
+    <tr><td>Fused speed</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2260">:2260 update_imu_vz</a></td></tr>
+    <tr><td>Height loop and climb</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2412">:2412 compute_size_height_thrust</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2569">:2569 advance_countdown</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2583">:2583 size_blind_thrust</a></td></tr>
+    <tr><td>Contact, push, perch</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2648">:2648 update_contact</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1832">:1832 PUSH throttle</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2623">:2623 push_force_ref</a></td></tr>
+    <tr><td>Safety</td><td><a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L1277">:1277 check_fcu_params</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2979">:2979 watchdog</a> <a class="code" href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/scripts/ibvs_controller.py#L2630">:2630 optitrack_safety</a></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="symbols">10. Symbols</h2>
+<dl class="sym">
+  <dt>$s,\ s_0$</dt><dd>apparent branch thickness in pixels; its value at the climb start</dd>
+  <dt>$y = \ln s$</dt><dd>the controlled variable; a difference of 0.05 is about 5 % of the distance</dd>
+  <dt>$d,\ d_0,\ D$</dt><dd>camera-to-branch distance; at the climb start; real branch thickness (never needed by the controller)</dd>
+  <dt>$f,\ W,\ H$</dt><dd>focal length (945 px); image width and height (1280 × 720)</dd>
+  <dt>$u,\ v$ / $u_V,\ v_V$</dt><dd>detection in the image / in the virtual level camera; $u$ across, $v$ along the branch</dd>
+  <dt>$\tau,\ \tau_0$</dt><dd>time to contact $d/(-\dot d) = s/\dot s$; its value at the climb start (8 s)</dd>
+  <dt>$t_{\text{eff}},\ t_b$</dt><dd>countdown time with the smooth start; blend time (1 s)</dd>
+  <dt>$\hat v,\ v_{\text{vis}},\ v_{\text{exp}}$</dt><dd>fused vertical speed; speed from the size growth; planned speed</dd>
+  <dt>$\hat b,\ \tau_f,\ k_2$</dt><dd>accelerometer bias estimate; filter time constant; bias gain</dd>
+  <dt>$u,\ u_0,\ u_h,\ u_a$</dt><dd>raw throttle; nominal hover throttle 0.151; hover throttle with learned trim; throttle after the motor lag</dd>
+  <dt>$\rho$</dt><dd>gain schedule: 1 while holding, $s_0/s$ while climbing</dd>
+  <dt>$\hat F,\ F_b,\ F_{\text{ref}}$</dt><dd>contact force estimate; its baseline; push force setpoint</dd>
+  <dt>$\delta$</dt><dd>measurement delay of the size</dd>
+</dl>
+</main>
+
+</div>
+<footer class="site"><div>
+  ibvs_perching · image-only branch perching · code links point to tag
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/tested-outside">tested-outside</a> (controller identical to
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/working-version-2026-10-13-size">working-version-2026-10-13-size</a>)
+</div></footer>
+</body>
+</html>

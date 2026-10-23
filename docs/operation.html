@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operation · IBVS Perching</title>
+<meta name="description" content="How to start the stack, pre-flight checks, flight procedure, log messages, known issues and the recorded topics.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false});"></script>
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">IBVS <span>Perching</span></a>
+  <nav aria-label="Pages"><a href="index.html">Overview</a><a href="method.html">Method</a><a href="results.html">Results</a><a href="operation.html" aria-current="page">Operation</a><a href="parameters.html">Parameters</a><a class="ext" href="https://github.com/JakobDomislovic/ibvs_perching">GitHub ↗</a></nav>
+</div></header>
+<div class="shell has-toc">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <p class="toc-label">Operation</p>
+    <ol>
+      <li><a href="#start">1. Start the stack</a></li>
+      <li><a href="#preflight">2. Pre-flight checks</a></li>
+      <li><a href="#fly">3. Flying a perch</a></li>
+      <li><a href="#messages">4. Log messages</a></li>
+      <li><a href="#issues">5. Known issues</a></li>
+      <li><a href="#topics">6. Recorded topics</a></li>
+      <li><a href="#analyse">7. Looking at a flight</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+<header class="masthead">
+  <p class="eyebrow">Operation</p>
+  <h1>Running a perch</h1>
+  <p class="lede">How to start the stack on the Pi, what to check before arming, how to fly a perch, what the controller's messages mean, the issues seen in flight so far, and where to find the data afterwards.</p>
+</header>
+
+<h2 id="start">1. Start the stack</h2>
+<p>Everything is started from one script on the Raspberry Pi. The settings you normally change are in its CONFIG block; gains and thresholds live in <code>custom_config/ibvs_params_rw.yaml</code> (<a href="parameters.html">Parameters</a>).</p>
+<pre><code>cd ~/uav_ws/src/ibvs_perching/startup/real_world
+./start_udp.sh</code></pre>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Setting</th><th>Value</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td class="k">FCU_URL</td><td class="k">/dev/ttyUSB0:921600</td><td>mavros serial link to the flight controller</td></tr>
+    <tr><td class="k">MISSION_MODE</td><td class="k">hover</td><td>the mode the size-based perch runs in</td></tr>
+    <tr><td class="k">THRUST_MODE</td><td class="k">raw</td><td>thrust is motor throttle; the session sets <code>GUID_OPTIONS = 8</code> on the FCU</td></tr>
+    <tr><td class="k">HEIGHT_SOURCE</td><td class="k">size</td><td>height from the branch's apparent size (no external positioning)</td></tr>
+    <tr><td class="k">USE_OPTITRACK</td><td class="k">false</td><td>no OptiTrack started; <code>true</code> only records it as lab ground truth</td></tr>
+    <tr><td class="k">COMPENSATE</td><td class="k">true</td><td>fly on the virtual level camera point</td></tr>
+    <tr><td class="k">BIND_PORT</td><td class="k">5005</td><td>UDP port the detector sends to</td></tr>
+    <tr><td class="k">IMAGE_WIDTH × HEIGHT</td><td class="k">1280 × 720</td><td>must match the resolution the detector reports pixels in</td></tr>
+  </tbody>
+</table>
+</div>
+<p>The script opens a tmux session with three windows:</p>
+<ul>
+  <li><strong>stack</strong>: roscore, mavros, and a pane that sets <code>GUID_OPTIONS</code> and asks the flight controller to stream its data at 50 Hz (<code>mavsys rate --all 50</code>).</li>
+  <li><strong>ibvs</strong> (opens first): the receiver, virtual camera and controller, plus monitors of <code>ibvs/state</code>, <code>ibvs/approach</code>, <code>ibvs/error</code>, the attitude setpoint and <code>mavros/state</code>. The first pane has <code>rosbag record -a</code> ready in its history: press ↑ and Enter there to record. Bags are written to <code>startup/real_world/</code>.</li>
+  <li><strong>reboot</strong>: a flight-controller reboot command ready in the shell history.</li>
+</ul>
+
+<h2 id="preflight">2. Pre-flight checks</h2>
+<ol class="check">
+  <li><strong>The flight controller streams its IMU.</strong> Without it the virtual camera drops every detection and the controller cannot build an attitude target.
+<pre><code>rostopic hz /red/mavros/imu/data          # about 50 Hz
+# if nothing arrives:
+rosrun mavros mavsys -n red/mavros rate --all 50</code></pre></li>
+  <li><strong>Detections arrive, with a size.</strong> Hold the drone under the branch:
+<pre><code>rostopic hz /red/ibvs/target_point        # about 20-30 Hz
+rostopic echo -n 5 /red/ibvs/target_point/point   # z = size in px, must not be 0</code></pre></li>
+  <li><strong>GUID_OPTIONS is confirmed.</strong> The controller log must not keep repeating "cannot read GUID_OPTIONS … engagement BLOCKED".</li>
+  <li><strong>The state is WAIT_ARM</strong> in the <code>ibvs/state</code> pane.</li>
+  <li><strong>Recording is on</strong> (<code>rosbag record -a</code> in the ibvs window) before the first take-off. A flight without a bag can only be reconstructed from the controller log.</li>
+</ol>
+
+<h2 id="fly">3. Flying a perch</h2>
+<ol class="check">
+  <li>Take off by hand (STABILIZE or ALT_HOLD) and bring the drone under the branch, roughly centred, 0.8–2 m below it. The climb speed will be distance ÷ 8 s (0.25 m/s from 2 m).</li>
+  <li><strong>Hover steadily for 5–10 s</strong> before engaging. While the pilot flies, the IMU bias is learned quickly from the size; engaging right after take-off is the most common cause of a stuck height hold.</li>
+  <li>Check that no <code>SIZE INCONSISTENT</code> warning appeared in the last seconds. If it did, wait for "size consistent with the IMU again".</li>
+  <li>Switch to <strong>GUIDED_NOGPS</strong>. Expected sequence in <code>ibvs/state</code>: ALIGN → ALIGNED (after 1.5 s aligned) → CLIMBING (after 2 s ALIGNED) → PUSH → PERCHED, about 8 s after the climb starts.</li>
+  <li>Switch back to STABILIZE at any moment to take over. After PERCHED, take over while the drone presses lightly on the branch.</li>
+  <li>If the approach FAILED or you aborted, switch out of GUIDED_NOGPS and back in to try again: FAILED is final for an engagement.</li>
+</ol>
+
+<h2 id="messages">4. Log messages</h2>
+<p>Messages from <code>ibvs_controller</code> (in the ibvs window, in <code>/rosout</code> in the bag, and in the controller log file) and what to do about them.</p>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Message</th><th>Meaning</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td><code>no mavros/imu/data yet … zero body rates</code><br><code>virtual_camera: no IMU attitude for the frame time -- detection DROPPED</code></td><td>The flight controller is not streaming attitude/IMU.</td><td>Do not engage. Re-request the streams (Section 2) or restart the session.</td></tr>
+    <tr><td><code>cannot read GUID_OPTIONS from the FCU yet … engagement BLOCKED</code></td><td>The controller has not confirmed raw-throttle mode; it refuses to engage.</td><td>Wait until the parameters are loaded; check the mavros pane.</td></tr>
+    <tr><td><code>target point while armed -&gt; servoing ENABLED</code></td><td>Armed and detections present; ready for GUIDED_NOGPS.</td><td>—</td></tr>
+    <tr><td><code>WAIT_ARM -&gt; TAG_LOST</code> on engaging</td><td>No detection in the last 0.5 s.</td><td>Check the detector and packets (Section 2).</td></tr>
+    <tr><td><code>SIZE INCONSISTENT with the IMU (size says …, IMU …) -- ignoring size</code></td><td>Outside the climb, size-growth speed and IMU speed disagree by more than 0.3 m/s for 0.4 s. The size is ignored until they agree.</td><td>Do not engage while active. If engaged and it does not clear within a few seconds, take over (see <a href="#issues">known issues</a>).</td></tr>
+    <tr><td><code>size consistent with the IMU again</code></td><td>The size is trusted again; the reference is re-captured.</td><td>—</td></tr>
+    <tr><td><code>HEIGHT FROM SIZE: … holding the height on the IMU (moved X m since), PILOT READY</code></td><td>No usable size; the height is held on the integrated IMU (at most 10 s).</td><td>Be ready to take over.</td></tr>
+    <tr><td><code>HEIGHT FROM SIZE: … hover throttle + trim, IMU damping only, PILOT READY</code></td><td>No usable size and no reference: open-loop height.</td><td>Be ready; take over if the height drifts.</td></tr>
+    <tr><td><code>size height hold engaged: holding size X px (provisional until ALIGNED)</code><br><code>size reference re-captured at ALIGNED</code></td><td>Height reference captured; the final one is taken at ALIGNED.</td><td>—</td></tr>
+    <tr><td><code>size LEVEL JUMP ±X %</code></td><td>The detector moved to another piece of the branch; the reference was shifted with it.</td><td>Normal occasionally; frequent jumps point to the detector.</td></tr>
+    <tr><td><code>approach WAITING -&gt; CLIMBING (ALIGNED 2.0 s …)</code></td><td>The countdown started.</td><td>—</td></tr>
+    <tr><td><code>SIZE BLIND (no fresh size mid-climb)</code></td><td>Climbing without a size: climb throttle held, speed on the IMU.</td><td>Short gaps are fine; long ones cause a catch-up later.</td></tr>
+    <tr><td><code>approach CLIMBING -&gt; PAUSED (… countdown paused, X s to contact)</code></td><td>Alignment or detection lost with more than 3 s left; the countdown waits.</td><td>Resumes by itself when ALIGNED.</td></tr>
+    <tr><td><code>CLIMBING -&gt; STRIKE (branch lost …)</code></td><td>Branch lost with ≤ 3 s left; finishing blind.</td><td>—</td></tr>
+    <tr><td><code>contact (impact X N) -&gt; pushing 1.8 N</code><br><code>PUSH -&gt; PERCHED</code></td><td>Contact detected; pushing; perched.</td><td>Take over when ready.</td></tr>
+    <tr><td><code>approach STRIKE -&gt; FAILED (no contact within X s …)</code></td><td>No contact in time; the setpoint walks back down; no new climb this engagement.</td><td>Re-engage to try again.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="issues">5. Known issues</h2>
+<p>Seen in flight with the current controller (tag <code>tested-outside</code>). None is fixed in code yet; the operating rules above work around them.</p>
+<h4>Missing flight-controller streams</h4>
+<p>On 16 October at 09:56 the flight controller sent only heartbeats: no attitude, no IMU. The virtual camera dropped every detection, and on engaging the controller sent zero body rates with a fixed hover throttle, so the vehicle was neither levelled nor steered. Always check <code>/red/mavros/imu/data</code> before arming. A code-side fix would refuse to engage without fresh IMU data.</p>
+<h4>The size/IMU consistency check</h4>
+<p>The check is meant to catch a wrong size (another object). Scored against OptiTrack over all 32 times it fired on 13–16 October, the size was wrong 16 times and the IMU 16 times. When the IMU is the wrong one, the controller ignores a correct size and the height runs on the integrated IMU or open loop:</p>
+<ul>
+  <li>Engaged 1.6 s after take-off (14 October), the bias was 0.25 m/s² off; the IMU said "climbing" while the vehicle was sinking, and the height hold on the integrated IMU let it drop from 0.64 m to 0.15 m. The warning then could not clear while engaged, because the IMU speed integrates the bias error with a slow leak.</li>
+  <li>On 16 October the vehicle rose ≈0.55 m toward the branch during ALIGN. Each time size and IMU agreed again, the reference was re-captured at the new, closer size, three times in a row; the climb then started ≈0.2 m below the branch.</li>
+  <li>In another engagement the vehicle rose ≈0.6 m in 3 s; that growth was faster than the size filter's jump checks allow outside the climb, so every size was rejected for 6 s and the climb never started.</li>
+</ul>
+<p><strong>Workaround:</strong> hover 5–10 s before engaging and never engage with the warning active. Fixes under consideration: re-synchronise the IMU to a smooth size after about 1 s of disagreement, keep the original reference instead of re-capturing a closer one, and accept smooth monotonic growth.</p>
+<h4>Detector dropouts</h4>
+<p>The detector sends nothing when it sees nothing, so a stopped detector, a network problem and an empty view look the same. Observed: whole recordings without a single packet; detection rates of 2–4 Hz; <code>size = 0</code> in about 20 % of packets on 16 October (once for 6.7 s, including the first 3.9 s of a climb); and a switch to another spot 0.4 m along the branch. A heartbeat packet (<code>detected: false</code>) would make these distinguishable.</p>
+<h4>Catch-up after a stall</h4>
+<p>The countdown is indexed by time. Any lost time (a pause, a blind start, a size under-reading) is made up later, close to the branch: up to ≈3× the planned speed. The contacts so far stayed gentle (≤ 4.2 N), but this is the reason for the occasional fast arrival.</p>
+<h4>Soft touches in STRIKE</h4>
+<p>A slow, late touch on the flexible branch can stay below both contact thresholds (1.2 N impact, 0.6 N press). The STRIKE time limit then runs out and the approach FAILS even though the gripper touched (16 October 10:19).</p>
+<h4>Heights printed in the log</h4>
+<p>With <code>USE_OPTITRACK=false</code>, heights in messages such as "contact … at 2.39 m" come from the flight controller's own estimate, which indoors follows the GPS and is meaningless. They are not used for control.</p>
+
+<h2 id="topics">6. Recorded topics</h2>
+<p>All debug topics are <code>geometry_msgs/PointStamped</code>, published by the controller every tick (30 Hz) unless noted; the namespace is <code>/red</code>.</p>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Topic</th><th>x</th><th>y</th><th>z</th></tr></thead>
+  <tbody>
+    <tr><td class="k">ibvs/target_point</td><td>u [px]</td><td>v [px]</td><td>size [px] (0 = not sent)</td></tr>
+    <tr><td class="k">ibvs/target_point_virtual</td><td>u<sub>V</sub> [px]</td><td>v<sub>V</sub> [px]</td><td>size [px]</td></tr>
+    <tr><td class="k">ibvs/virtual_camera/tilt</td><td>roll [rad] used</td><td>pitch [rad] used</td><td>processing + frame age [s]</td></tr>
+    <tr><td class="k">ibvs/error</td><td>u − 640 [px]</td><td>v − 360 [px]</td><td>–</td></tr>
+    <tr><td class="k">ibvs/control_angles</td><td>roll command [rad]</td><td>pitch command [rad]</td><td>yaw [rad]</td></tr>
+    <tr><td class="k">ibvs/pid_roll, ibvs/pid_pitch</td><td>P [rad]</td><td>I [rad]</td><td>D [rad]</td></tr>
+    <tr><td class="k">ibvs/size_height</td><td>$\ln s$ setpoint</td><td>$\ln s$ measured (filtered)</td><td>difference ≈ Δd/d</td></tr>
+    <tr><td class="k">ibvs/closeness</td><td>size [px]</td><td>time to contact $s/\dot s$ [s]</td><td>distance estimate [m] (climb only)</td></tr>
+    <tr><td class="k">ibvs/thrust</td><td>throttle sent</td><td>nominal hover 0.151</td><td>x − y</td></tr>
+    <tr><td class="k">ibvs/pid_z</td><td>P</td><td>I (hover trim)</td><td>D</td></tr>
+    <tr><td class="k">ibvs/contact</td><td>force estimate, filtered [N]</td><td>raw impact peak since last tick [N]</td><td>applied (lagged) throttle</td></tr>
+    <tr><td class="k">ibvs/gripper</td><td>roll/pitch rate peak [deg/s]</td><td>|IMU tilt − command| [deg]</td><td>1 = snap candidate seen</td></tr>
+    <tr><td class="k">ibvs/height</td><td>height setpoint [m]</td><td>odometry height [m] (junk indoors without OptiTrack)</td><td>error</td></tr>
+    <tr><td class="k">ibvs/state, ibvs/approach</td><td colspan="3"><code>std_msgs/String</code>, latched; one message per transition</td></tr>
+    <tr><td class="k">mavros/imu/data</td><td colspan="3">attitude and acceleration from the flight controller (about 50 Hz)</td></tr>
+    <tr><td class="k">mavros/setpoint_raw/attitude</td><td colspan="3">what was actually sent: attitude quaternion and raw throttle</td></tr>
+    <tr><td class="k">vrpn_client/estimated_odometry</td><td colspan="3">OptiTrack pose, only in bags up to 14 October</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="analyse">7. Looking at a flight</h2>
+<p>Bags open directly in <code>rqt_bag</code> or PlotJuggler. The quickest overview of a flight is the controller's own messages:</p>
+<pre><code>import rosbag
+b = rosbag.Bag('2026-10-16-12-01-59.bag')
+t0 = b.get_start_time()
+for _, m, t in b.read_messages(topics=['/rosout']):
+    if 'ibvs_controller' in m.name:
+        print('%7.2f  %s' % (t.to_sec() - t0, m.msg))</code></pre>
+<p>The same messages are also written to the controller's log file even when no bag is recording: <code>$ROS_HOME/log/latest/red-ibvs_controller-3.log</code> (on the Pi <code>ROS_HOME=/root/uav_ws</code>), one folder per <code>roscore</code> start.</p>
+<p>Useful plots: <code>ibvs/size_height</code> x and y (how well the size follows the setpoint), <code>ibvs/closeness</code> y (the image time to contact, which should fall by one second per second during the climb), <code>ibvs/error</code> (alignment), <code>ibvs/contact</code> x (contact and push), and the rate of <code>ibvs/target_point</code> (detector health).</p>
+</main>
+
+</div>
+<footer class="site"><div>
+  ibvs_perching · image-only branch perching · code links point to tag
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/tested-outside">tested-outside</a> (controller identical to
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/working-version-2026-10-13-size">working-version-2026-10-13-size</a>)
+</div></footer>
+</body>
+</html>

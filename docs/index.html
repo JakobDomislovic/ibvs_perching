@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview · IBVS Perching</title>
+<meta name="description" content="What the image-only branch perching controller does, how the system is wired, and where to read more.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false});"></script>
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">IBVS <span>Perching</span></a>
+  <nav aria-label="Pages"><a href="index.html" aria-current="page">Overview</a><a href="method.html">Method</a><a href="results.html">Results</a><a href="operation.html">Operation</a><a href="parameters.html">Parameters</a><a class="ext" href="https://github.com/JakobDomislovic/ibvs_perching">GitHub ↗</a></nav>
+</div></header>
+<div class="shell">
+<main>
+<header class="masthead">
+  <p class="eyebrow">ibvs_perching · image-only branch perching</p>
+  <h1>IBVS Branch Perching</h1>
+  <p class="lede">A quadrotor looks up at a branch, slides sideways until the branch is centred, climbs at a constant speed it never measures in metres, touches the branch and pushes until its passive gripper closes. It uses only the camera image and the flight controller's IMU: no GPS, no motion capture, no range sensor.</p>
+  <div class="meta">
+    <span><b>branch</b> master</span>
+    <span><b>tag</b> tested-outside</span>
+    <span><b>stack</b> ROS Noetic · ArduPilot · Raspberry Pi 5</span>
+    <span><b>flights</b> 2026-10-13 → 2026-10-16</span>
+  </div>
+</header>
+
+<h2 id="idea">The idea</h2>
+<p>A separate detector computer watches an upward-looking camera and reports, about 30 times a second, <em>where</em> the branch is in the picture (a pixel position) and <em>how thick</em> it looks (a size in pixels). From those two numbers and the IMU, the controller on the drone decides how much to tilt and how much throttle to give.</p>
+<ul>
+  <li><strong>Sideways</strong> is classic image-based visual servoing (IBVS): the pixel error is turned straight into a tilt, after the image has been "levelled" with the IMU.</li>
+  <li><strong>Height</strong> comes from the apparent size. A branch twice as thick in the image is twice as close, so holding $\ln s$ holds the distance, without knowing the distance or the branch's real thickness.</li>
+  <li><strong>The climb</strong> makes the branch grow in the image on a <em>time-to-contact countdown</em> (8 s, 7 s, 6 s …). That schedule produces a constant climb speed and contact after 8 s, whatever the starting distance.</li>
+  <li><strong>Contact</strong> is felt by comparing the throttle sent with the acceleration measured; then the drone pushes with a controlled force so the gripper snaps shut.</li>
+</ul>
+<aside class="simply">
+  <p class="k">Simply put</p>
+  <p>Hold a pencil above your eyes and bring it closer: it looks fatter and fatter. The drone uses exactly that. It does not know how far away the branch is, and it does not need to. It only needs to know "the branch looks twice as thick as before", which means "I am twice as close".</p>
+</aside>
+
+<h2 id="system">The system</h2>
+<figure class="diagram" id="d1">
+<div class="canvas">
+<svg viewBox="0 0 980 490" role="img" aria-label="System data flow. The detector PC sends UDP packets with pixel position, size and frame age to udp_target_receiver, which publishes ibvs/target_point. virtual_camera removes the effect of roll and pitch using the IMU and publishes ibvs/target_point_virtual. ibvs_controller runs at 30 Hz and sends an attitude target and raw throttle to ArduPilot in GUIDED_NOGPS, which drives the motors. The FCU's IMU and state feed back to the controller and to the virtual camera. The safety pilot engages by selecting GUIDED_NOGPS. OptiTrack is only recorded in the bag." font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="d1k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+    <marker id="d1b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2a78d6"/></marker>
+    <marker id="d1g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8984"/></marker>
+  </defs>
+  <!-- left column: detector, receiver, virtual camera -->
+  <rect x="20" y="20" width="280" height="70" rx="6" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="160" y="47" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">Detector PC (separate computer)</text>
+  <text x="160" y="69" text-anchor="middle" font-size="12" fill="currentColor">up camera 1280×720 · finds the branch</text>
+  <line x1="160" y1="90" x2="160" y2="148" stroke="#2a78d6" stroke-width="1.8" marker-end="url(#d1b)"/>
+  <text x="172" y="114" font-size="11.5" fill="currentColor">UDP · JSON {px, py, size, age}</text>
+  <text x="172" y="130" font-size="11.5" fill="currentColor" fill-opacity="0.7">≈30 Hz · 20–30 ms old</text>
+  <rect x="20" y="150" width="280" height="70" rx="6" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="160" y="177" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">udp_target_receiver</text>
+  <text x="160" y="199" text-anchor="middle" font-size="12" fill="currentColor">stamp = arrival time − age</text>
+  <line x1="160" y1="220" x2="160" y2="278" stroke="#2a78d6" stroke-width="1.8" marker-end="url(#d1b)"/>
+  <text x="172" y="244" font-size="11.5" fill="currentColor">ibvs/target_point</text>
+  <text x="172" y="260" font-size="11.5" fill="currentColor" fill-opacity="0.7">pixels, frame time</text>
+  <rect x="20" y="280" width="280" height="70" rx="6" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="160" y="307" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">virtual_camera</text>
+  <text x="160" y="329" text-anchor="middle" font-size="12" fill="currentColor">undo roll and pitch with the IMU</text>
+  <line x1="300" y1="315" x2="428" y2="315" stroke="#2a78d6" stroke-width="1.8" marker-end="url(#d1b)"/>
+  <text x="364" y="300" text-anchor="middle" font-size="11.5" fill="currentColor">…/target_point_virtual</text>
+  <!-- controller -->
+  <rect x="430" y="20" width="260" height="320" rx="8" fill="currentColor" fill-opacity="0.03" stroke="currentColor" stroke-opacity="0.75" stroke-width="1.5"/>
+  <text x="560" y="45" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">ibvs_controller · 30 Hz</text>
+  <rect x="444" y="60" width="232" height="58" rx="5" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.35"/>
+  <text x="560" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">State machine</text>
+  <text x="560" y="103" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.8">which step are we in?</text>
+  <rect x="444" y="128" width="232" height="58" rx="5" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.35"/>
+  <text x="560" y="152" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">Sideways</text>
+  <text x="560" y="171" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.8">image error → tilt (≤ 5°)</text>
+  <rect x="444" y="196" width="232" height="58" rx="5" fill="#2a78d6" fill-opacity="0.10" stroke="#2a78d6" stroke-opacity="0.8"/>
+  <text x="560" y="220" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">Height from size</text>
+  <text x="560" y="239" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.8">ln size → throttle, TTC climb</text>
+  <rect x="444" y="264" width="232" height="58" rx="5" fill="#2c7a52" fill-opacity="0.10" stroke="#2c7a52" stroke-opacity="0.8"/>
+  <text x="560" y="288" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">Contact and push</text>
+  <text x="560" y="307" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity="0.8">thrust vs IMU → PUSH → PERCHED</text>
+  <!-- right column: pilot, FCU, motors -->
+  <rect x="760" y="20" width="200" height="62" rx="6" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="860" y="45" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">Safety pilot (RC)</text>
+  <text x="860" y="66" text-anchor="middle" font-size="12" fill="currentColor">mode switch = engage</text>
+  <line x1="860" y1="82" x2="860" y2="128" stroke="currentColor" stroke-width="1.3" marker-end="url(#d1k)"/>
+  <text x="868" y="110" font-size="11.5" fill="currentColor">GUIDED_NOGPS</text>
+  <rect x="760" y="130" width="200" height="100" rx="6" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="860" y="155" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">ArduPilot FCU</text>
+  <text x="860" y="176" text-anchor="middle" font-size="12" fill="currentColor">GUIDED_NOGPS</text>
+  <text x="860" y="195" text-anchor="middle" font-size="12" fill="currentColor">GUID_OPTIONS 8 = raw throttle</text>
+  <text x="860" y="214" text-anchor="middle" font-size="12" fill="currentColor">400 Hz attitude loop</text>
+  <line x1="690" y1="158" x2="758" y2="158" stroke="#2a78d6" stroke-width="1.8" marker-end="url(#d1b)"/>
+  <text x="724" y="136" text-anchor="middle" font-size="11" fill="currentColor">attitude +</text>
+  <text x="724" y="150" text-anchor="middle" font-size="11" fill="currentColor">throttle</text>
+  <line x1="760" y1="204" x2="692" y2="204" stroke="currentColor" stroke-width="1.3" marker-end="url(#d1k)"/>
+  <text x="724" y="192" text-anchor="middle" font-size="11" fill="currentColor">IMU, state</text>
+  <line x1="860" y1="230" x2="860" y2="288" stroke="currentColor" stroke-width="1.3" marker-end="url(#d1k)"/>
+  <text x="868" y="264" font-size="11.5" fill="currentColor">PWM</text>
+  <rect x="760" y="290" width="200" height="50" rx="6" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="860" y="320" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">Motors</text>
+  <!-- IMU to the virtual camera -->
+  <polyline points="760,222 740,222 740,385 160,385 160,352" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#d1k)"/>
+  <text x="450" y="403" text-anchor="middle" font-size="11.5" fill="currentColor">mavros/imu/data: attitude at the frame time (interpolated)</text>
+  <!-- OptiTrack -->
+  <rect x="20" y="420" width="250" height="50" rx="6" fill="none" stroke="#8a8984" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="145" y="450" text-anchor="middle" font-size="13" fill="#8a8984">OptiTrack (lab)</text>
+  <line x1="270" y1="445" x2="358" y2="445" stroke="#8a8984" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#d1g)"/>
+  <rect x="360" y="420" width="250" height="50" rx="6" fill="none" stroke="#8a8984" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="485" y="442" text-anchor="middle" font-size="13" fill="#8a8984">rosbag only</text>
+  <text x="485" y="459" text-anchor="middle" font-size="11" fill="#8a8984">ground truth, not in the loop</text>
+</svg>
+</div>
+<figcaption><b>Fig. D1.</b> System data flow. Blue arrows are the perception-to-action path. The pilot's mode switch is the only way to engage or disengage; the controller never changes the flight mode itself. OptiTrack (dashed) was recorded in the lab flights of 13 October for evaluation only; it never influenced the flight and is now switched off (<code>USE_OPTITRACK=false</code>).</figcaption>
+</figure>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Part</th><th>What is used</th></tr></thead>
+  <tbody>
+    <tr><td>Vehicle</td><td>Quadrotor, 1.0 kg with gripper; passive gripper that closes when pressed onto the branch with about 1.5 N</td></tr>
+    <tr><td>Flight controller</td><td>ArduCopter 4.6.3 in <code>GUIDED_NOGPS</code>; <code>GUID_OPTIONS = 8</code> so the thrust field is raw motor throttle (hover ≈ 0.151)</td></tr>
+    <tr><td>Camera</td><td>Upward camera, 1280×720, focal length 945 px; streamed to the detector computer</td></tr>
+    <tr><td>Detector</td><td>Separate computer (PiOS); sends one UDP JSON packet per frame to port 5005: <code>{px, py, size, age}</code></td></tr>
+    <tr><td>Controller</td><td>Raspberry Pi 5, ROS Noetic, mavros over serial (<code>/dev/ttyUSB0</code>, 921600 baud); three nodes: <code>udp_target_receiver</code>, <code>virtual_camera</code>, <code>ibvs_controller</code> (30 Hz)</td></tr>
+    <tr><td>Start-up</td><td><code>startup/real_world/start_udp.sh</code> (tmuxinator session), parameters in <code>startup/real_world/custom_config/ibvs_params_rw.yaml</code></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="flight">One perch, step by step</h2>
+<ol class="check">
+  <li><strong>Engage.</strong> The safety pilot flies under the branch by hand and switches to GUIDED_NOGPS. From then on the controller flies; switching back hands control to the pilot instantly.</li>
+  <li><strong>Align.</strong> The drone tilts (at most 5°) so the branch moves to the image centre, while holding its height from the branch's apparent size.</li>
+  <li><strong>Climb.</strong> After 2 s aligned, the countdown starts at 8 s. The size setpoint grows so that the time to contact falls by one second per second.</li>
+  <li><strong>Contact.</strong> An upward push that the commanded throttle does not explain is the branch.</li>
+  <li><strong>Push and perch.</strong> The drone presses with 1.8 N for 0.8 s so the gripper closes, then holds a light press until the pilot takes over.</li>
+</ol>
+
+<h2 id="numbers">Results at a glance</h2>
+<div class="facts">
+  <div class="fact"><div class="v">7.4–7.7 s</div><div class="l">contact after the start of an 8 s countdown, in every perch</div></div>
+  <div class="fact"><div class="v">±4 %</div><div class="l">mean climb speed against the planned $d_0/\tau_0$</div></div>
+  <div class="fact"><div class="v">−1.00 … −1.02</div><div class="l">log-log slope of size against distance (model: −1)</div></div>
+  <div class="fact"><div class="v">3.6 cm</div><div class="l">height standard deviation, 22.6 s hold from size only</div></div>
+  <div class="fact"><div class="v">10 / 13</div><div class="l">climbs perched with the final controller, 13–16 October</div></div>
+</div>
+<p class="small">Timing, speed, size and hold numbers are from the lab flights of 13 October, measured against OptiTrack ground truth. The climb count covers every climb started with the final controller on 13, 14 and 16 October (from the bags and the controller logs); engagements that never reached the climb are discussed on the <a href="results.html#later">Results</a> page.</p>
+
+<h2 id="pages">Read more</h2>
+<div class="cards">
+  <a class="card" href="method.html"><p class="t">Method</p><p class="d">Every part of the controller with formulas, block diagrams and links to the exact lines of code.</p></a>
+  <a class="card" href="results.html"><p class="t">Results</p><p class="d">Flight data: constant-speed approach, time to contact, size model, hold, contact, virtual camera, failure modes.</p></a>
+  <a class="card" href="operation.html"><p class="t">Operation</p><p class="d">Starting the stack, pre-flight checks, flying a perch, what the log messages mean, known issues, recorded topics.</p></a>
+  <a class="card" href="parameters.html"><p class="t">Parameters</p><p class="d">All 76 flight parameters with value, unit and meaning.</p></a>
+</div>
+
+<h2 id="repo">Repository layout</h2>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Path</th><th>Contents</th></tr></thead>
+  <tbody>
+    <tr><td class="k">scripts/ibvs_controller.py</td><td>The controller: state machine, lateral IBVS, height from size, climb, contact and push</td></tr>
+    <tr><td class="k">scripts/virtual_camera.py</td><td>Removes roll and pitch from the detection using the IMU attitude at the frame time</td></tr>
+    <tr><td class="k">scripts/udp_target_receiver.py</td><td>Detector UDP packets → <code>ibvs/target_point</code>, stamped at the frame time</td></tr>
+    <tr><td class="k">launch/ibvs_udp.launch</td><td>Starts the three nodes with the flight parameters</td></tr>
+    <tr><td class="k">startup/real_world/</td><td>Flight start-up: <code>start_udp.sh</code>, tmuxinator session, <code>custom_config/ibvs_params_rw.yaml</code>; rosbags are recorded here (not in git)</td></tr>
+    <tr><td class="k">startup/optitrack/</td><td>Older lab start-up that holds height on OptiTrack (tag <code>working-version-2026-10-13</code>)</td></tr>
+    <tr><td class="k">docs/</td><td>This site</td></tr>
+  </tbody>
+</table>
+</div>
+</main>
+
+</div>
+<footer class="site"><div>
+  ibvs_perching · image-only branch perching · code links point to tag
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/tested-outside">tested-outside</a> (controller identical to
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/working-version-2026-10-13-size">working-version-2026-10-13-size</a>)
+</div></footer>
+</body>
+</html>

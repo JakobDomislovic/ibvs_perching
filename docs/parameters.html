@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parameters · IBVS Perching</title>
+<meta name="description" content="Every flight parameter of the real-world configuration with its value, unit and meaning.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false});"></script>
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">IBVS <span>Perching</span></a>
+  <nav aria-label="Pages"><a href="index.html">Overview</a><a href="method.html">Method</a><a href="results.html">Results</a><a href="operation.html">Operation</a><a href="parameters.html" aria-current="page">Parameters</a><a class="ext" href="https://github.com/JakobDomislovic/ibvs_perching">GitHub ↗</a></nav>
+</div></header>
+<div class="shell">
+<main>
+<header class="masthead">
+  <p class="eyebrow">Parameters</p>
+  <h1>Flight parameters</h1>
+  <p class="lede">Every parameter that shapes the flight, as set in <a href="https://github.com/JakobDomislovic/ibvs_perching/blob/tested-outside/startup/real_world/custom_config/ibvs_params_rw.yaml"><code>startup/real_world/custom_config/ibvs_params_rw.yaml</code></a> at tag <code>tested-outside</code>. Values marked <span class="pill mid">code default</span> are not set in the file and come from the controller's defaults.</p>
+  <div class="meta">
+    <span><b>groups</b> camera and loop · lateral IBVS · height from size · fused speed · TTC climb · contact and push</span>
+  </div>
+</header>
+<p class="small">The start-up settings (serial port, thrust mode, height source, OptiTrack, image size) are in <code>start_udp.sh</code>; see <a href="operation.html#start">Operation</a>.</p>
+<h2 id="camera-and-loop">Camera and loop</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Parameter</th><th class="n">Value</th><th>Unit</th><th>Meaning</th></tr></thead><tbody>
+<tr><td class="k">camera/fx</td><td class="n">945.0</td><td>px</td><td>focal length at the detector resolution 1280$\times$720</td></tr>
+<tr><td class="k">camera/cx</td><td class="n">613.0</td><td>px</td><td>principal point, horizontal (virtual camera centred at 640)</td></tr>
+<tr><td class="k">camera/cy</td><td class="n">429.0</td><td>px</td><td>principal point, vertical (virtual camera centred at 360)</td></tr>
+<tr><td class="k">camera/mount</td><td class="n">up</td><td></td><td>camera mounting; up = optical axis along body $+z$</td></tr>
+<tr><td class="k">control_rate</td><td class="n">30.0</td><td>Hz</td><td>controller tick; attitude target + throttle published every tick</td></tr>
+<tr><td class="k">command_mode</td><td class="n">attitude</td><td></td><td>tilt sent as an attitude quaternion; ArduPilot closes the 400 Hz attitude loop</td></tr>
+<tr><td class="k">watchdog_timeout_s</td><td class="n">0.3</td><td>s</td><td>no completed tick for this long $\to$ safe setpoint (level, hover throttle) <span class="pill mid">code default</span></td></tr>
+</tbody></table></div>
+<h2 id="lateral-ibvs">Lateral IBVS</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Parameter</th><th class="n">Value</th><th>Unit</th><th>Meaning</th></tr></thead><tbody>
+<tr><td class="k">pid_xy/kp</td><td class="n">0.1</td><td>rad</td><td>tilt per unit image error (unit = half image width, 640 px)</td></tr>
+<tr><td class="k">pid_xy/ki</td><td class="n">0.011</td><td>rad/s</td><td>integral gain; removes the steady offset from trim and drift</td></tr>
+<tr><td class="k">pid_xy/kd</td><td class="n">0.09</td><td>rad s</td><td>derivative gain on the differentiated detection</td></tr>
+<tr><td class="k">pid_xy/i_max</td><td class="n">0.045</td><td>rad</td><td>bound on the integral contribution</td></tr>
+<tr><td class="k">pid_xy/d_filter</td><td class="n">0.15</td><td></td><td>EMA weight of the differentiated detection</td></tr>
+<tr><td class="k">pid_xy/d_max_dt</td><td class="n">0.4</td><td>s</td><td>detection gaps longer than this are not differentiated</td></tr>
+<tr><td class="k">max_tilt</td><td class="n">0.087</td><td>rad</td><td>tilt clamp (5$^\circ$)</td></tr>
+<tr><td class="k">align_ref_rate_px_s</td><td class="n">100.0</td><td>px/s</td><td>image setpoint ramp from the target to the centre on entering ALIGN</td></tr>
+<tr><td class="k">align_across_axis</td><td class="n">u</td><td></td><td>image axis across the branch; only this error is tested tightly</td></tr>
+<tr><td class="k">align_tolerance_px</td><td class="n">70</td><td>px</td><td>across-branch error to enter ALIGNED</td></tr>
+<tr><td class="k">align_along_tolerance_px</td><td class="n">170</td><td>px</td><td>along-branch error to enter ALIGNED</td></tr>
+<tr><td class="k">align_hysteresis</td><td class="n">1.5</td><td></td><td>both tolerances $\times$ this to leave ALIGNED (105 / 255 px)</td></tr>
+<tr><td class="k">align_dwell_time</td><td class="n">1.5</td><td>s</td><td>continuously within tolerance before ALIGNED</td></tr>
+<tr><td class="k">tag_timeout</td><td class="n">0.5</td><td>s</td><td>no detection for this long $\to$ TAG\_LOST</td></tr>
+<tr><td class="k">trim_window_s</td><td class="n">1.0</td><td>s</td><td>window of the mean commanded tilt held in blind phases <span class="pill mid">code default</span></td></tr>
+<tr><td class="k">strike_det_timeout_s</td><td class="n">0.2</td><td>s</td><td>STRIKE keeps correcting while detections are younger than this</td></tr>
+</tbody></table></div>
+<h2 id="height-from-size">Height from size</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Parameter</th><th class="n">Value</th><th>Unit</th><th>Meaning</th></tr></thead><tbody>
+<tr><td class="k">raw_hover_throttle</td><td class="n">0.151</td><td></td><td>nominal hover throttle (raw motor throttle, GUID\_OPTIONS 8)</td></tr>
+<tr><td class="k">raw_thrust_margin</td><td class="n">0.04</td><td></td><td>height loop limited to $u_0\pm$ this</td></tr>
+<tr><td class="k">pid_z_size/kp</td><td class="n">0.05</td><td>1/ln</td><td>throttle per unit $\ln$-size error</td></tr>
+<tr><td class="k">pid_z_size/ki</td><td class="n">0.015</td><td>1/(ln s)</td><td>integral gain; its state is the learned hover trim</td></tr>
+<tr><td class="k">pid_z_size/kd_vz</td><td class="n">0.04</td><td>s/m</td><td>damping on the fused vertical speed</td></tr>
+<tr><td class="k">pid_z_size/i_max</td><td class="n">0.035</td><td></td><td>bound on the trim</td></tr>
+<tr><td class="k">size_align_ki_ratio</td><td class="n">0.5</td><td></td><td>integral rate during ALIGN (provisional reference)</td></tr>
+<tr><td class="k">size_slant_axis</td><td class="n">u</td><td></td><td>slant correction $\cos\theta$ applied across the branch (image $u$)</td></tr>
+<tr><td class="k">size_median</td><td class="n">3</td><td></td><td>median over the last $n$ sizes (single-frame spikes)</td></tr>
+<tr><td class="k">size_jump</td><td class="n">0.15</td><td>ln</td><td>jump gate $|\Delta\ln s|$ vs.\ the filtered value</td></tr>
+<tr><td class="k">size_jump_max</td><td class="n">1.5</td><td></td><td>largest level jump accepted as another piece of the branch <span class="pill mid">code default</span></td></tr>
+<tr><td class="k">size_filter_alpha</td><td class="n">0.4</td><td></td><td>per-sample EMA on $\ln s$</td></tr>
+<tr><td class="k">size_rate_window_s</td><td class="n">0.5</td><td>s</td><td>least-squares window for $\dot y = d\ln s/dt$</td></tr>
+<tr><td class="k">size_timeout_s</td><td class="n">0.5</td><td>s</td><td>no accepted size for this long $\to$ no size</td></tr>
+<tr><td class="k">size_engage_max_vz</td><td class="n">0.15</td><td>m/s</td><td>reference captured only while $|\hat v|$ below this</td></tr>
+<tr><td class="k">size_ratio_max</td><td class="n">2.0</td><td></td><td>after a gap, sizes this far from the typical size are refused</td></tr>
+<tr><td class="k">size_typical_tau_s</td><td class="n">3.0</td><td>s</td><td>time constant of the typical size</td></tr>
+<tr><td class="k">size_typical_keep_s</td><td class="n">10.0</td><td>s</td><td>typical size trusted for this long</td></tr>
+<tr><td class="k">size_consistency_mps</td><td class="n">0.3</td><td>m/s</td><td>hover only: size/IMU speed mismatch that distrusts the size</td></tr>
+<tr><td class="k">size_consistency_s</td><td class="n">0.4</td><td>s</td><td>... when it lasts this long</td></tr>
+<tr><td class="k">size_damp_max_vz</td><td class="n">0.4</td><td>m/s</td><td>clamp on the speed used for damping <span class="pill mid">code default</span></td></tr>
+<tr><td class="k">size_gap_tau</td><td class="n">20.0</td><td>s</td><td>leak of the IMU speed during a short size gap</td></tr>
+<tr><td class="k">size_gap_max_s</td><td class="n">10.0</td><td>s</td><td>longest gap held on the IMU</td></tr>
+<tr><td class="k">size_gap_kp</td><td class="n">0.035</td><td>1/m</td><td>push back to the gap-start height (integrated IMU)</td></tr>
+<tr><td class="k">size_gap_max_h</td><td class="n">0.5</td><td>m</td><td>clamp on the integrated gap height <span class="pill mid">code default</span></td></tr>
+<tr><td class="k">size_fence_m</td><td class="n">0.0</td><td>m</td><td>0 = no OptiTrack safety net at all</td></tr>
+</tbody></table></div>
+<h2 id="fused-speed">Fused speed</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Parameter</th><th class="n">Value</th><th>Unit</th><th>Meaning</th></tr></thead><tbody>
+<tr><td class="k">size_damping</td><td class="n">fused</td><td></td><td>damping source: IMU pulled toward the size-growth speed</td></tr>
+<tr><td class="k">size_fused_tau</td><td class="n">1.5</td><td>s</td><td>complementary-filter crossover</td></tr>
+<tr><td class="k">size_distance_nominal</td><td class="n">1.6</td><td>m</td><td>scale of the size-growth speed $v_\mathrm{vis}=\dot y\,d$</td></tr>
+<tr><td class="k">size_fused_bias_gain</td><td class="n">0.11</td><td>1/s$^2$</td><td>accelerometer-bias gain while engaged</td></tr>
+<tr><td class="k">size_fused_bias_gain_fast</td><td class="n">1.0</td><td>1/s$^2$</td><td>bias gain while the pilot flies (WAIT\_ARM)</td></tr>
+</tbody></table></div>
+<h2 id="ttc-climb">TTC climb</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Parameter</th><th class="n">Value</th><th>Unit</th><th>Meaning</th></tr></thead><tbody>
+<tr><td class="k">approach_dwell_s</td><td class="n">2.0</td><td>s</td><td>ALIGNED for this long $\to$ climb starts</td></tr>
+<tr><td class="k">climb_tau0_s</td><td class="n">8.0</td><td>s</td><td>time to contact at the climb start</td></tr>
+<tr><td class="k">climb_blend_s</td><td class="n">1.0</td><td>s</td><td>smooth start of the countdown</td></tr>
+<tr><td class="k">climb_blind_tau_s</td><td class="n">3.0</td><td>s</td><td>branch lost with less than this to go $\to$ blind STRIKE</td></tr>
+<tr><td class="k">climb_timeout_extra_s</td><td class="n">2.0</td><td>s</td><td>no contact this long after the countdown (or the time left) $\to$ FAILED</td></tr>
+<tr><td class="k">climb_back_rate</td><td class="n">0.1</td><td>ln/s</td><td>after FAILED, setpoint walks back to the climb-start size</td></tr>
+<tr><td class="k">climb_contact_size_ratio</td><td class="n">2.0</td><td></td><td>contact believed only once $s\geq\rho_c s_0$ (or in STRIKE)</td></tr>
+</tbody></table></div>
+<h2 id="contact-and-push">Contact and push</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Parameter</th><th class="n">Value</th><th>Unit</th><th>Meaning</th></tr></thead><tbody>
+<tr><td class="k">vehicle_mass</td><td class="n">1.0</td><td>kg</td><td>mass in the force model</td></tr>
+<tr><td class="k">motor_lag_s</td><td class="n">0.1</td><td>s</td><td>first-order lag commanded $\to$ applied throttle <span class="pill mid">code default</span></td></tr>
+<tr><td class="k">contact_filter_s</td><td class="n">0.2</td><td>s</td><td>filter on the force estimate <span class="pill mid">code default</span></td></tr>
+<tr><td class="k">contact_baseline_s</td><td class="n">1.5</td><td>s</td><td>time constant of the learned force zero</td></tr>
+<tr><td class="k">impact_force_n</td><td class="n">1.2</td><td>N</td><td>impact: one IMU sample above this</td></tr>
+<tr><td class="k">contact_force_n</td><td class="n">0.6</td><td>N</td><td>pressing: filtered force above this ...</td></tr>
+<tr><td class="k">contact_dwell_s</td><td class="n">0.2</td><td>s</td><td>... for this long</td></tr>
+<tr><td class="k">gripper_activation_force_n</td><td class="n">1.5</td><td>N</td><td>force that closes the passive gripper</td></tr>
+<tr><td class="k">activation_margin</td><td class="n">1.2</td><td></td><td>push target $F_\mathrm{ref}$ = margin $\times F_a$ = 1.8 N</td></tr>
+<tr><td class="k">push_ramp_s</td><td class="n">0.3</td><td>s</td><td>force ramp $0\to F_\mathrm{ref}$</td></tr>
+<tr><td class="k">activation_hold_s</td><td class="n">0.5</td><td>s</td><td>hold after the ramp $\to$ PERCHED</td></tr>
+<tr><td class="k">perch_on_contact</td><td class="n">True</td><td></td><td>the hit is the confirmation (no force threshold for PERCHED)</td></tr>
+<tr><td class="k">perched_thrust_margin</td><td class="n">0.01</td><td></td><td>light press while PERCHED: $u_\mathrm{hover}$ + this</td></tr>
+<tr><td class="k">push_timeout_s</td><td class="n">3.0</td><td>s</td><td>activation not reached $\to$ FAILED (unused with perch\_on\_contact)</td></tr>
+<tr><td class="k">max_contact_force_n</td><td class="n">50.0</td><td>N</td><td>structural limit; above it the push ends (hard cap 50 N)</td></tr>
+</tbody></table></div>
+</main>
+
+</div>
+<footer class="site"><div>
+  ibvs_perching · image-only branch perching · code links point to tag
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/tested-outside">tested-outside</a> (controller identical to
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/working-version-2026-10-13-size">working-version-2026-10-13-size</a>)
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Results · IBVS Perching</title>
+<meta name="description" content="Flight results: constant-speed approach, time to contact, size model, height hold, alignment, contact, virtual camera and failure modes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false});"></script>
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">IBVS <span>Perching</span></a>
+  <nav aria-label="Pages"><a href="index.html">Overview</a><a href="method.html">Method</a><a href="results.html" aria-current="page">Results</a><a href="operation.html">Operation</a><a href="parameters.html">Parameters</a><a class="ext" href="https://github.com/JakobDomislovic/ibvs_perching">GitHub ↗</a></nav>
+</div></header>
+<div class="shell has-toc">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <p class="toc-label">Results</p>
+    <ol>
+      <li><a href="#setup">Setup</a></li>
+      <li><a href="#lab">Lab runs, 13 October</a></li>
+      <li><a href="#fig1">Anatomy of a perch</a></li>
+      <li><a href="#fig2">Constant-speed approach</a></li>
+      <li><a href="#fig3">Time to contact</a></li>
+      <li><a href="#fig4">Size against distance</a></li>
+      <li><a href="#fig5">Contact and push</a></li>
+      <li><a href="#fig6">Alignment</a></li>
+      <li><a href="#fig7">Height hold</a></li>
+      <li><a href="#fig8">Virtual camera</a></li>
+      <li><a href="#fig10">IMU offset</a></li>
+      <li><a href="#fig9">Failure modes</a></li>
+      <li><a href="#day1">Every climb, 13 October</a></li>
+      <li><a href="#later">Later flights</a></li>
+      <li><a href="#limits">Limitations</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+<header class="masthead">
+  <p class="eyebrow">Results</p>
+  <h1>Flight results</h1>
+  <p class="lede">The lab flights of 13 October were recorded with OptiTrack as ground truth, which never took part in the control. They give the measured numbers on this page. The flights of 14 and 16 October repeat the perch with the same controller and add the failure cases that shaped the operating rules.</p>
+  <div class="meta">
+    <span><b>code</b> working-version-2026-10-13-size = tested-outside</span>
+    <span><b>τ₀</b> 8 s</span>
+    <span><b>branch</b> horizontal, ≈16 mm, at 2.2–2.5 m</span>
+  </div>
+</header>
+
+<h2 id="setup">Setup</h2>
+<p>1.0 kg quadrotor, ArduPilot in GUIDED_NOGPS with raw throttle, upward camera 1280×720 ($f$ = 945 px) streamed to an off-board branch detector, controller on a Raspberry Pi 5. A horizontal, flexible test branch (fitted thickness 16 mm) at 2.2–2.5 m. The pilot engaged under the branch at 0.4–0.8 m. On 13 October OptiTrack recorded the vehicle pose at about 200 Hz for evaluation; every OptiTrack safety net was disabled.</p>
+
+<h2 id="lab">Lab runs, 13 October</h2>
+<p>With the final code, four climbs were started and three perched (Runs 1–3); the fourth was paused when the detected point stepped 206 px along the branch and stayed there (the detector switched to another spot about 0.4 m along the branch) and the pilot aborted. Engagements in which the detector delivered no detections are not counted as attempts.</p>
+<div class="facts">
+  <div class="fact"><div class="v">3 / 4</div><div class="l">climbs perched</div></div>
+  <div class="fact"><div class="v">7.37–7.74 s</div><div class="l">contact after the start of the 8 s countdown</div></div>
+  <div class="fact"><div class="v">±4 %</div><div class="l">mean speed against the plan $d_0/\tau_0$</div></div>
+  <div class="fact"><div class="v">17 %</div><div class="l">median error, image vs true time to contact</div></div>
+  <div class="fact"><div class="v">19–49 px</div><div class="l">across-branch error RMS during the climb (limit 105)</div></div>
+</div>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Run</th><th class="n">$d_0$ [m]</th><th class="n">$t_c$ [s]</th><th class="n">$\bar v$ / $v_{\text{plan}}$ [m/s]</th><th class="n">$v_c$ [m/s]</th><th class="n">$\hat F_{\text{imp}}$ [N]</th><th class="n">$e_u$ rms [px]</th><th class="n">blind [s]</th></tr></thead>
+  <tbody>
+    <tr><td>Run 1 (17:45)</td><td class="n">1.77</td><td class="n">7.37</td><td class="n">0.23 / 0.22</td><td class="n">0.22</td><td class="n">4.0</td><td class="n">35</td><td class="n">–</td></tr>
+    <tr><td>Run 2 (17:50)</td><td class="n">1.84</td><td class="n">7.43</td><td class="n">0.24 / 0.23</td><td class="n">0.43</td><td class="n">7.1</td><td class="n">50</td><td class="n">0.76</td></tr>
+    <tr><td>Run 3 (18:11)</td><td class="n">2.13</td><td class="n">7.74</td><td class="n">0.26 / 0.27</td><td class="n">0.32</td><td class="n">5.7</td><td class="n">19</td><td class="n">–</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="small">$d_0$: camera-to-branch distance at the climb start (OptiTrack, with the fitted camera offset) · $t_c$: climb start to contact detection · $\bar v$: mean climb speed, $v_{\text{plan}} = d_0/\tau_0$ · $v_c$: speed in the last 0.25 s before contact · $\hat F_{\text{imp}}$: peak per-sample force estimate within 0.6 s of contact (thrust and IMU model, not a load cell; includes the push and the gripper closing) · $e_u$: across-branch image error during the climb · blind: STRIKE duration.</p>
+
+<figure class="paper" id="fig1">
+  <div class="sheet"><img src="figures/fig1_perch_anatomy.png" alt="Five stacked time series of Run 3 from engagement to perched: height rising linearly from 0.4 m to the branch at 2.41 m during the climb; apparent size following the setpoint from 7 px to about 70 px on a log scale; vertical speed near the planned 0.27 m/s; image errors near zero; contact force estimate near zero until a jump at contact."></div>
+  <figcaption><b>Fig. 1.</b> Anatomy of one perch (Run 3). Shading marks the controller state. (a) Height (ground truth only). (b) Apparent branch size: detections, filtered value and setpoint; during the climb the setpoint follows the time-to-contact countdown. (c) Vertical speed against the planned $d_0/\tau_0$, which the controller never computes in metres. (d) Image error across (blue) and along (orange) the branch; the band is the 70 px alignment tolerance. (e) Contact force estimate; it stays within ±0.3 N until the branch is hit at 7.74 s.</figcaption>
+</figure>
+
+<figure class="paper" id="fig2">
+  <div class="sheet"><img src="figures/fig2_constant_velocity_approach.png" alt="Two panels. Left: normalised distance to the branch against normalised time for three runs, close to the straight countdown line from 1 to 0. Right: normalised speed, around 1 for Run 3, with an overshoot for Run 1 and a stall and catch-up for Run 2."></div>
+  <figcaption><b>Fig. 2.</b> Constant-velocity approach from the countdown (Proposition 1). (a) Distance normalised by the start distance against time normalised by $\tau_0$ = 8 s; the dashed line is the commanded schedule. (b) Vertical speed normalised by the planned $d_0/\tau_0$. Run 3 stays within about 10 % of the plan until the last second; Run 2 stalls and catches up after a 15 % under-reading of the size early in the climb. All runs lead the schedule in the last second, as the delay lemma predicts.</figcaption>
+</figure>
+
+<figure class="paper" id="fig3">
+  <div class="sheet"><img src="figures/fig3_time_to_contact.png" alt="Two panels. Left: commanded time to contact falling linearly from 8 s, with ground truth and the image estimate following it for Run 3. Right: scatter of image time to contact against ground truth for three runs, around the identity line."></div>
+  <figcaption><b>Fig. 3.</b> Time to contact. (a) Run 3: commanded $\tau_{\text{ref}} = \tau_0 - t_{\text{eff}}$, ground truth $d/\dot z$ from OptiTrack, and the image estimate $s/\dot s$ from 0.5 s least-squares fits of $\ln s$. (b) Image against ground-truth time to contact for all three runs ($t \ge 1.5$ s); median relative error 17 %. The controller does not use $s/\dot s$ directly: it tracks the size schedule, which avoids differentiating the noisy size.</figcaption>
+</figure>
+
+<figure class="paper" id="fig4">
+  <div class="sheet"><img src="figures/fig4_size_vs_distance.png" alt="Log-log scatter of apparent size against camera-to-branch distance for three runs, lying on a straight line of slope minus one, with a fitted thickness of 16.2 mm."></div>
+  <figcaption><b>Fig. 4.</b> Apparent size against camera-to-branch distance during the climbs (slant-corrected detections; distance from OptiTrack with a fitted camera-to-contact offset of 0.07–0.14 m). Free log-log slopes −1.013, −1.020 and −1.003 (R² = 0.996, 0.954, 0.998): the pinhole model $s = fD/d$ holds, with $D$ = 16.1–16.3 mm in all runs.</figcaption>
+</figure>
+
+<figure class="paper" id="fig5">
+  <div class="sheet"><img src="figures/fig5_contact_push.png" alt="Two panels aligned at contact detection. Top: contact force estimate rising through the 0.6 N line at contact and oscillating around the 1.8 N push target. Bottom: vertical speed dropping to around zero at contact."></div>
+  <figcaption><b>Fig. 5.</b> Contact and push, aligned at contact detection. (a) Contact force estimate; the push ramps to 1.8 N in 0.3 s. The oscillation after contact is the flexible test branch and the gripper closing. (b) Vertical speed; contact speeds were 0.22–0.43 m/s. All contacts were detected as impacts; in free flight the estimate stayed within ±0.33 N.</figcaption>
+</figure>
+
+<figure class="paper" id="fig6">
+  <div class="sheet"><img src="figures/fig6_alignment.png" alt="Two panels of image error during the climb for three runs. Across-branch error stays within about plus or minus 80 px, inside the 105 px limit. Along-branch error stays within plus or minus 70 px, far inside the 255 px limit."></div>
+  <figcaption><b>Fig. 6.</b> Image error during the climb. (a) Across the branch: all runs stayed inside the 105 px limit for leaving ALIGNED (shaded: 70 px entry tolerance); RMS 34, 49 and 19 px. (b) Along the branch, where only a loose limit applies. Errors grow near contact because the same offset in metres spans more pixels as the branch gets closer.</figcaption>
+</figure>
+
+<figure class="paper" id="fig7">
+  <div class="sheet"><img src="figures/fig7_height_hold.png" alt="Two panels over a 22.6 s hold. Top: height error within minus 9 and plus 8 cm, standard deviation 3.6 cm. Bottom: size error within plus or minus 11 percent."></div>
+  <figcaption><b>Fig. 7.</b> Height hold from apparent size only (bag 2026-10-13-16-15-11; the hold logic is unchanged in the final version). (a) Height relative to the start of the ALIGNED hold: standard deviation 3.6 cm, range −9/+8 cm, drift +1.8 cm. (b) Size error, ln-ratio of setpoint to measurement, in percent.</figcaption>
+</figure>
+
+<figure class="paper" id="fig8">
+  <div class="sheet"><img src="figures/fig8_virtual_camera.png" alt="Two scatter plots of the correction applied by the virtual camera against roll and against pitch at the frame time, 1055 frames, lying on straight lines with slopes 16.8 and 17.7 px per degree, close to the pinhole prediction of 16.5 px per degree."></div>
+  <figcaption><b>Fig. 8.</b> Correction applied by the virtual camera against the tilt at the frame time (1055 frames, Runs 1–3). Linear fits give 16.8 px/deg in roll and 17.7 px/deg in pitch (R² 0.998 and 0.993) against the pinhole value $f\tan 1^\circ = 16.5$ px/deg; cross terms stay below 0.8 px/deg. Tilts of −3.3° to +2.0° produced corrections of up to 55 px, which the lateral loop would otherwise have read as target motion.</figcaption>
+</figure>
+
+<figure class="paper" id="fig10">
+  <div class="sheet"><img src="figures/fig10_imu_offset.png" alt="Vertical speed during a climb: OptiTrack speed rising to about 0.4 m/s, and the IMU integrated with the bias measured in hover, which drifts upward to 1.2 m/s."></div>
+  <figcaption><b>Fig. 10.</b> IMU integrated with the bias measured in hover, against OptiTrack (bag 16:41). The accelerometer offset shifted by +0.11 m/s² from hover to climb (−0.17 → −0.06/−0.07 m/s²) although the throttle changed by only 0.004: 0.51 m/s of speed error after 4.6 s. This is why the size/IMU consistency check is off during the climb.</figcaption>
+</figure>
+
+<figure class="paper" id="fig9">
+  <div class="sheet"><img src="figures/fig9_design_iterations.png" alt="Four panels showing failure modes of development versions: a consistency gate that fired during the climb and started a blind strike 0.8 m early; an along-branch error that paused the climb for 4.8 s; size growth rejected and then taken as a 36 percent level jump; and leaving ground effect read as a 0.7 N contact at 0.49 m."></div>
+  <figcaption><b>Fig. 9.</b> Failure modes of the development versions, each of which shaped the final design. (a) The size/IMU consistency check fired while climbing and started a blind strike 0.8 m below the branch → no consistency check during the climb. (b) An error-norm alignment test paused the climb for 4.8 s because of the along-branch error → across-only alignment. (c) Genuine growth was rejected and then taken as a +36 % level jump → growth is always accepted while climbing. (d) The force baseline learned in ground effect read leaving it as 0.7 N of contact at 0.49 m → contact only once $s \ge 2s_0$ or in STRIKE.</figcaption>
+</figure>
+
+<h2 id="day1">Every climb, 13 October</h2>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Time</th><th>Code</th><th>Result</th><th>What happened</th></tr></thead>
+  <tbody>
+    <tr><td class="n">16:41</td><td>first countdown climb</td><td><span class="pill ok">perched</span></td><td>False blind STRIKE 0.8 m below the branch (size/IMU check misfired while climbing); contact 0.2 s before the STRIKE timeout.</td></tr>
+    <tr><td class="n">16:59</td><td>+ blind STRIKE only on a real loss</td><td><span class="pill ok">perched</span></td><td>4.8 s pause from the along-branch error; speed swings 0.39 → 0.03 → 0.42 m/s near the branch.</td></tr>
+    <tr><td class="n">17:23</td><td>+ across-only alignment, $s_0/s$ scaling</td><td><span class="pill ok">perched</span></td><td>A size catch-up step taken as a level jump (+36 % setpoint) → 0.59 m/s burst.</td></tr>
+    <tr><td class="n">17:25 (1)</td><td>same</td><td><span class="pill bad">failed</span></td><td>False contact at 0.49 m from leaving ground effect (hover at 0.25 m).</td></tr>
+    <tr><td class="n">17:25 (2)</td><td>same</td><td><span class="pill ok">perched</span></td><td>On schedule, contact at 7.95 s.</td></tr>
+    <tr><td class="n">17:45</td><td>final</td><td><span class="pill ok">perched</span></td><td>Run 1.</td></tr>
+    <tr><td class="n">17:47</td><td>final</td><td><span class="pill bad">aborted</span></td><td>Detected point stepped 206 px along the branch and stayed (detector switched to another spot) → PAUSED; the vehicle followed the new spot and sank; pilot aborted.</td></tr>
+    <tr><td class="n">17:50</td><td>final</td><td><span class="pill ok">perched</span></td><td>Run 2.</td></tr>
+    <tr><td class="n">18:11</td><td>final</td><td><span class="pill ok">perched</span></td><td>Run 3.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="later">Later flights, 14 and 16 October</h2>
+<p>Same controller. On 14 October OptiTrack was still recorded (not in the loop); from 16 October it is switched off, so those numbers come from the controller's own topics and logs. Two perches on 14 October (16:24, 16:26) and the failure at 10:19 on 16 October are known only from the controller log; no bag was recording.</p>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Date, time</th><th>Result</th><th class="n">$t_c$ [s]</th><th class="n">impact [N]</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>14 Oct 12:01</td><td><span class="pill ok">perched</span></td><td class="n">7.46</td><td class="n">1.3</td><td>Third engagement; the first two never climbed (engaged 1.6 s after take-off, size/IMU check stuck).</td></tr>
+    <tr><td>14 Oct 12:09</td><td><span class="pill ok">perched</span></td><td class="n">7.57</td><td class="n">4.2</td><td>Branch left the aligned zone 0.5 s before contact → blind STRIKE.</td></tr>
+    <tr><td>14 Oct 16:24</td><td><span class="pill ok">perched</span></td><td class="n">7.64</td><td class="n">2.6</td><td>From the controller log.</td></tr>
+    <tr><td>14 Oct 16:26</td><td><span class="pill ok">perched</span></td><td class="n">7.50</td><td class="n">2.1</td><td>From the controller log.</td></tr>
+    <tr><td>14 Oct 16:28</td><td><span class="pill ok">perched</span></td><td class="n">7.74</td><td class="n">1.9</td><td>Clean.</td></tr>
+    <tr><td>16 Oct 10:02</td><td><span class="pill ok">perched</span></td><td class="n">7.56</td><td class="n">2.8</td><td>Detector sent no size for the first 3.9 s of the climb → climbed blind, caught up at ≈3× the planned speed, gentle contact.</td></tr>
+    <tr><td>16 Oct 10:19</td><td><span class="pill bad">failed</span></td><td class="n">–</td><td class="n">–</td><td>Size lost 2.2 s before contact → STRIKE; a soft, late touch on the flexible branch stayed below both contact thresholds; FAILED after 4.2 s and backed down.</td></tr>
+    <tr><td>16 Oct 12:00</td><td><span class="pill bad">aborted</span></td><td class="n">–</td><td class="n">–</td><td>During ALIGN the vehicle rose ≈0.55 m while the size was distrusted; the reference was re-captured closer three times, the climb began ≈0.2 m below the branch, the size was lost and the climb paused.</td></tr>
+    <tr><td>16 Oct 12:03</td><td><span class="pill ok">perched</span></td><td class="n">7.4</td><td class="n">3.7</td><td>$d_0 \approx 0.8$ m (plan 0.10 m/s); a 3.6 s pause when the across error drifted to 107 px; $t_c$ in countdown time.</td></tr>
+  </tbody>
+</table>
+</div>
+<p>With the final controller, 13 climbs were started over the three days and 10 perched, every one 7.4–7.7 s into the 8 s countdown. Many more engagements never reached the climb, most of them on 16 October, for reasons outside the climb logic:</p>
+<ul>
+  <li><strong>No or sparse detections.</strong> In two recordings (10:24–10:58 and 12:10) not a single detection packet reached the Pi; several engagements saw only 2–4 detections per second or gaps of 2–6 s and went to TAG_LOST.</li>
+  <li><strong>Missing size.</strong> About 20 % of the detections on 16 October carried <code>size = 0</code>, once for 6.7 s in a row.</li>
+  <li><strong>No IMU stream.</strong> At 09:56 the flight controller sent no attitude or IMU messages, so every detection was dropped by the virtual camera.</li>
+  <li><strong>Size/IMU consistency check.</strong> Engaging shortly after take-off, or with the warning active, left the height without a size reference; see <a href="operation.html#issues">known issues</a>.</li>
+</ul>
+
+<h2 id="limits">Limitations</h2>
+<ul>
+  <li><strong>The schedule is indexed by time.</strong> If the vehicle falls behind (a stall, a pause, a blind start) it makes up the lost time later, close to the branch: 1.9× the planned speed in Run 2 and ≈3× on 16 October 10:02. Re-anchoring the countdown to the measured time to contact, or capping how far the setpoint may lead the measurement, would remove the catch-up.</li>
+  <li><strong>Speed depends on the start distance.</strong> The approach speed is $d_0/\tau_0$: twice as far, twice as fast. $\tau_0$ must suit the largest expected start distance, or be adapted from an estimate of $d_0$.</li>
+  <li><strong>Everything depends on the detector.</strong> Without a heartbeat packet the Pi cannot tell "nothing detected" from "nothing received"; a switch to another spot on the branch looks like a real target.</li>
+  <li><strong>Contact force is a model</strong> built from thrust and IMU with an assumed mass and hover throttle; slow, soft touches can stay below the thresholds.</li>
+  <li><strong>Scope.</strong> One horizontal indoor test branch; yaw is held, not servoed.</li>
+</ul>
+</main>
+
+</div>
+<footer class="site"><div>
+  ibvs_perching · image-only branch perching · code links point to tag
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/tested-outside">tested-outside</a> (controller identical to
+  <a href="https://github.com/JakobDomislovic/ibvs_perching/tree/working-version-2026-10-13-size">working-version-2026-10-13-size</a>)
+</div></footer>
+</body>
+</html>
