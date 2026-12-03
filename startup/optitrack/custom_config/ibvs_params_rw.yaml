@@ -468,10 +468,15 @@ camera:
   # The principal point is ~70 px BELOW the image centre (or, equivalently,
   # the camera is pitched ~4 deg on its mount) -- with the old cx/cy = centre
   # that alone put the hover ~10 cm off the tag at 1.5 m.
-  fx: 945.0
-  fy: 945.0
-  cx: 613.0
-  cy: 429.0
+  # REPLACED 2026-12-03: e-con See3CAM_24CUG checkerboard calibration (86 shots,
+  # RMS 0.235 px). The frames arrive fisheye-corrected (detection_pipeline
+  # EconSource, balance 0.0), so these are the corrected image's values, no
+  # distortion. The notes above describe the old DSJ values (945/945/613/429),
+  # whose cy also absorbed a ~4 deg mount pitch; these do NOT include it.
+  fx: 628.5
+  fy: 627.9
+  cx: 595.0
+  cy: 338.6
 
 # ---------------------------------------------------------------------------
 # State machine timing / thresholds
