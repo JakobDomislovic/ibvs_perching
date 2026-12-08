@@ -506,7 +506,7 @@ size_gap_kp: 0.035            # [throttle per m] push back to the gap-start heig
 # (size / size growth) counts down from climb_tau0_s at 1 s per s -> constant
 # approach speed = distance / tau0 (1.9 m below the branch: ~0.24 m/s), contact
 # after ~tau0 s. No separate STRIKE: only if the detector loses the branch (no
-# size for 0.2 s, or the point lost / out of the aligned zone) with less than
+# size for climb_lost_s, or the point lost / out of the aligned zone) with less than
 # climb_blind_tau_s to go, STRIKE = blind (climb throttle held, speed kept on the
 # IMU), FAILED if no contact within the time left + climb_timeout_extra_s.
 # While climbing: no size/IMU consistency check; a short size gap keeps climbing
@@ -515,6 +515,10 @@ size_gap_kp: 0.035            # [throttle per m] push back to the gap-start heig
 climb_tau0_s: 8.0             # [s] time to contact at the climb start
 climb_blend_s: 1.0            # [s] smooth start of the countdown
 climb_blind_tau_s: 3.0        # [s] branch lost with less than this to go -> blind
+climb_lost_s: 0.4             # [s] no accepted size this long (ARRIVAL time) = branch
+                              # lost. Was 0.2 s on the frame stamp: at the e-con/YOLO26
+                              # ~10 Hz + 0.07 s latency that fired with the branch in
+                              # view (2026-12-08 13:22, both climbs). ~4 frames at 10 Hz
 climb_timeout_extra_s: 2.0    # [s] no contact this long after the countdown (or the
                               # time left at a blind STRIKE) -> FAILED
 climb_back_rate: 0.1          # [ln size / s] after FAILED, back to the climb start

@@ -632,6 +632,13 @@ class IbvsController:
         self.climb_blend_s = rospy.get_param('~climb_blend_s', 1.0)
         self.climb_blind_tau_s = rospy.get_param('~climb_blind_tau_s', 3.0)
         self.climb_timeout_extra_s = rospy.get_param('~climb_timeout_extra_s', 2.0)
+        # "branch lost" while CLIMBING = no ACCEPTED size for this long,
+        # measured on the ARRIVAL clock (detector latency is not a loss). Was
+        # a fixed 0.2 s on the frame stamp: fine at 28 Hz, but at the e-con /
+        # YOLO26 ~10 Hz (+0.07 s latency) one late frame crossed it, 5 % of
+        # the climb -- 2026-12-08-13-22-38: both climbs went blind at the
+        # first allowed moment, branch fully visible (13.5 / 18 px).
+        self.climb_lost_s = rospy.get_param('~climb_lost_s', 0.4)
         self.climb_back_rate = rospy.get_param('~climb_back_rate', 0.1)
         # contact is only believed once the branch is close: STRIKE, or the
         # size >= this x the climb start (distance halved); before that the
@@ -728,6 +735,7 @@ class IbvsController:
         self.y_hist = collections.deque(maxlen=200)   # (t, ln size) accepted
         self.y_filt = None          # filtered ln(size), detection thread
         self.y_last_accept = None
+        self.y_last_accept_rx = None  # ARRIVAL time of that size (climb_lost_s)
         self.y_rejected = 0
         self.y_ref = None           # ln(size) held this engagement
         self.size_engage_z = None   # OptiTrack height at engagement (fence)
@@ -2102,8 +2110,8 @@ class IbvsController:
             remaining = self.climb_tau0 - self.climb_t
             # a REAL loss only (16:41: the size/IMU consistency flag started
             # a false STRIKE 0.8 m below the branch with the detection fine)
-            no_size = (self.y_last_accept is None or
-                       (now - self.y_last_accept).to_sec() > 0.2)
+            no_size = (self.y_last_accept_rx is None or
+                       (now - self.y_last_accept_rx).to_sec() > self.climb_lost_s)
             if (st != CLIMBING or no_size) and remaining <= self.climb_blind_tau_s:
                 # close to the branch the detector loses it (no size, or the
                 # point swings out of the aligned zone): finish blind
@@ -2382,6 +2390,7 @@ class IbvsController:
             self.y_rejected += 1          # a jump: another piece of the branch
             return
         self.y_last_accept = now
+        self.y_last_accept_rx = rospy.Time.now()
         self.y_hist.append((now, y))
         if self.y_typical is None or not typical_fresh:
             self.y_typical = y

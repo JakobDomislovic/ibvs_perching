@@ -260,7 +260,7 @@ def describe(sim, px, py, show_rate):
           % (deg(roll), "RIGHT" if roll > 0 else "LEFT" if roll < 0 else "none"))
     print("                 pitch %+.3f deg -> lean %s"
           % (deg(pitch),
-             "BACKWARD" if pitch > 0 else "FORWARD" if pitch < 0 else "none"))
+             "FORWARD" if pitch > 0 else "BACKWARD" if pitch < 0 else "none"))
     print("  thrust         %.3f  (%s)"
           % (thrust,
              "climb" if thrust > 0.5 else "descend" if thrust < 0.5 else "hold"))
@@ -302,7 +302,7 @@ def sweep(p):
         if abs(roll) > 1e-9:
             lean.append("RIGHT" if roll > 0 else "LEFT")
         if abs(pitch) > 1e-9:
-            lean.append("BACKWARD" if pitch > 0 else "FORWARD")
+            lean.append("FORWARD" if pitch > 0 else "BACKWARD")  # FLU: +pitch = nose down
         print("  %-28s (%4.0f,%4.0f)          %+7.3f / %+7.3f   %s"
               % (label, px, py, deg(roll), deg(pitch), " + ".join(lean) or "-"))
 
