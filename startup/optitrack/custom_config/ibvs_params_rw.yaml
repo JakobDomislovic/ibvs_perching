@@ -449,7 +449,7 @@ camera:
   mount: up                   # camera LOOKS UP (branch above). auto = from mission_mode (perch -> up, else
                               # down) | down | up | custom (+ R_BC: 9 numbers,
                               # row-major, body <- camera)
-  # INTRINSICS AT image_width x image_height (1280x720, the resolution the
+  # INTRINSICS AT image_width x image_height (720x1280, the resolution the
   # detector reports px/py in). Best: fx/fy/cx/cy from a checkerboard
   # calibration AT THAT RESOLUTION -- when fx > 0 they override hfov_deg,
   # and cx/cy default to the image centre.
@@ -473,10 +473,12 @@ camera:
   # EconSource, balance 0.0), so these are the corrected image's values, no
   # distortion. The notes above describe the old DSJ values (945/945/613/429),
   # whose cy also absorbed a ~4 deg mount pitch; these do NOT include it.
-  fx: 628.5
-  fy: 627.9
-  cx: 595.0
-  cy: 338.6
+  # 2026-12-08: EconSource now rotates the frames 90 deg CCW (no mirroring), so
+  # they arrive 720x1280 portrait; fx/fy swap and cx/cy follow the rotation.
+  fx: 627.9
+  fy: 628.5
+  cx: 338.6
+  cy: 684.0
 
 # ---------------------------------------------------------------------------
 # State machine timing / thresholds

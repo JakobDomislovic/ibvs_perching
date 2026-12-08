@@ -56,8 +56,8 @@ BIND_PORT=5005                   # UDP port the PiOS detector sends to
 # edge. No focal length, no calibration. MUST match the resolution the PiOS
 # detector reports px/py in (if it downscales before detecting, use the
 # DOWNSCALED size). Verify by centering the tag and reading the incoming px/py.
-IMAGE_WIDTH=1280                 # [px] frame width  the detector reports in
-IMAGE_HEIGHT=720                 # [px] frame height the detector reports in
+IMAGE_WIDTH=720                  # [px] frame width  the detector reports in
+IMAGE_HEIGHT=1280                # [px] frame height the detector reports in
 
 # OptiTrack -- the controller's altitude source in this startup (see the
 # header comment above).

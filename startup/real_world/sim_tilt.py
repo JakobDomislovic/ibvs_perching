@@ -37,8 +37,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'custom_config', 'ibvs_params_rw.yaml')
 
 # From start_udp.sh -- the launch passes these, they are NOT in the yaml.
-IMAGE_WIDTH = 1280
-IMAGE_HEIGHT = 720
+IMAGE_WIDTH = 720
+IMAGE_HEIGHT = 1280
 
 
 def clamp(v, lo, hi):
